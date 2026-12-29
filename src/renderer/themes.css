@@ -1,0 +1,141 @@
+/*
+ * Six terminal themes mirroring the app's AppStyle palettes:
+ * 澄明 / 青野 / 深海 / 暖笺 / 星轨 / 夜空
+ *
+ * Every visual value is a variable so a single `data-theme` switch re-skins the
+ * whole window. Values come from ocean_harness_app's Theme.kt (light schemes;
+ * 夜空 is dark-only).
+ */
+
+:root,
+:root[data-theme='clear'] {
+  --bg: #eef2f5;
+  --surface: #fbfcfc;
+  --surface-2: #f0f4f6;
+  --surface-raised: #ffffff;
+  --line: #dce5e8;
+  --line-strong: #c3ced2;
+  --text: #171c1e;
+  --text-dim: #5b666a;
+  --text-faint: #8b979b;
+  --accent: #00677a;
+  --accent-weak: #d6edf2;
+  --accent-contrast: #f4fcff;
+  --ok: #2f7d4f;
+  --warn: #a8701a;
+  --err: #ba1a1a;
+  --shadow: 0 1px 2px rgba(20, 40, 50, 0.06), 0 4px 16px rgba(20, 40, 50, 0.05);
+  /* Commit-graph lanes: eight distinguishable hues per palette. */
+  --git-lane-0: #00677a;
+  --git-lane-1: #2f7d4f;
+  --git-lane-2: #b48316;
+  --git-lane-3: #9b3d8f;
+  --git-lane-4: #b0472c;
+  --git-lane-5: #2d6bb0;
+  --git-lane-6: #6b7a1a;
+  --git-lane-7: #8c4a5c;
+}
+
+:root[data-theme='fresh'] {
+  --bg: #eef3e9;
+  --surface: #fbfcf7;
+  --surface-2: #f0f5ea;
+  --surface-raised: #ffffff;
+  --line: #dfe8d8;
+  --line-strong: #c3ccba;
+  --text: #192017;
+  --text-dim: #55604f;
+  --text-faint: #87917f;
+  --accent: #356a43;
+  --accent-weak: #dcefdc;
+  --accent-contrast: #f5fff3;
+  --ok: #356a43;
+  --warn: #7d6a1f;
+  --err: #ba1a1a;
+  --shadow: 0 1px 2px rgba(30, 50, 25, 0.06), 0 4px 16px rgba(30, 50, 25, 0.05);
+}
+
+:root[data-theme='ocean'] {
+  --bg: #e9f1f7;
+  --surface: #f8fbfd;
+  --surface-2: #eef5fa;
+  --surface-raised: #ffffff;
+  --line: #d8e3eb;
+  --line-strong: #b9cad6;
+  --text: #15232d;
+  --text-dim: #4f6270;
+  --text-faint: #8296a3;
+  --accent: #175b8f;
+  --accent-weak: #d8e8f5;
+  --accent-contrast: #f3faff;
+  --ok: #2c6a53;
+  --warn: #91661c;
+  --err: #b4231f;
+  --shadow: 0 1px 2px rgba(15, 40, 60, 0.07), 0 4px 16px rgba(15, 40, 60, 0.06);
+}
+
+:root[data-theme='paper'] {
+  --bg: #f0eadf;
+  --surface: #fbf7ee;
+  --surface-2: #f4eee3;
+  --surface-raised: #fffdf8;
+  --line: #e6dcce;
+  --line-strong: #d3c4b2;
+  --text: #2d2924;
+  --text-dim: #6b6158;
+  --text-faint: #9a8f83;
+  --accent: #824628;
+  --accent-weak: #f2e0d4;
+  --accent-contrast: #fff8f2;
+  --ok: #4f6a34;
+  --warn: #8a611a;
+  --err: #a8321f;
+  --shadow: 0 1px 2px rgba(60, 45, 30, 0.06), 0 4px 16px rgba(60, 45, 30, 0.05);
+}
+
+:root[data-theme='nova'] {
+  --bg: #ecefe6;
+  --surface: #fcfcf7;
+  --surface-2: #f1f3ea;
+  --surface-raised: #ffffff;
+  --line: #e0e5d5;
+  --line-strong: #c6cdb6;
+  --text: #191c16;
+  --text-dim: #565c4b;
+  --text-faint: #888f7c;
+  --accent: #435900;
+  --accent-weak: #e4efc4;
+  --accent-contrast: #f8ffe8;
+  --ok: #4a6a1f;
+  --warn: #8a6a12;
+  --err: #b12a1a;
+  --shadow: 0 1px 2px rgba(30, 40, 20, 0.06), 0 4px 16px rgba(30, 40, 20, 0.05);
+}
+
+:root[data-theme='night'] {
+  color-scheme: dark;
+  --bg: #0b0f1e;
+  --surface: #141a2e;
+  --surface-2: #1a2140;
+  --surface-raised: #1e2646;
+  --line: #2a3050;
+  --line-strong: #3a4266;
+  --text: #e2e4f5;
+  --text-dim: #9aa0c0;
+  --text-faint: #6d7398;
+  --accent: #c7c2ff;
+  --accent-weak: #2a2c55;
+  --accent-contrast: #14122e;
+  --ok: #7fd6a0;
+  --warn: #e3b96b;
+  --err: #ff9a94;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 20px rgba(0, 0, 0, 0.4);
+  --git-lane-0: #7cc7dd;
+  --git-lane-1: #7fd6a0;
+  --git-lane-2: #e3b96b;
+  --git-lane-3: #d59bd6;
+  --git-lane-4: #f0917c;
+  --git-lane-5: #8fb7ff;
+  --git-lane-6: #c3d46a;
+  --git-lane-7: #d69bb0;
+}

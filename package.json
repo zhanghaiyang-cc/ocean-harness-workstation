@@ -1,0 +1,183 @@
+{
+  "name": "ocean-harness-workstation",
+  "version": "1.1.6",
+  "description": "Ocean Harness：本地 AI 开发工作台",
+  "main": "out/main/bootstrap.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "smoke": "node scripts/acp-smoke.mjs --probe",
+    "type-check": "tsc --noEmit",
+    "pack:mac": "electron-vite build && electron-builder --mac --dir",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "verify:app": "electron-vite build && WORKSTATION_SELFTEST=1 electron .",
+    "test": "node --test tests/*.test.mjs",
+    "e2e:acp": "node scripts/e2e-fake.mjs",
+    "e2e:task": "node scripts/e2e-task.mjs",
+    "e2e:workspace": "node scripts/e2e-workspace-preselect.mjs",
+    "e2e:model": "node scripts/e2e-new-session-model.mjs",
+    "e2e:attach": "node scripts/e2e-attach-menu.mjs",
+    "verify": "npm run type-check && npm test && npm run smoke && npm run verify:app && npm run e2e:acp && npm run e2e:task && npm run e2e:workspace && npm run e2e:model && npm run e2e:attach && npm run e2e:files && npm run e2e:files-ui && npm run e2e:deliverables && npm run e2e:picker && npm run e2e:links",
+    "pack:win": "electron-vite build && electron-builder --win --dir",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "e2e:files": "node scripts/e2e-files.mjs",
+    "e2e:files-ui": "node scripts/e2e-files-ui.mjs",
+    "e2e:deliverables": "node scripts/e2e-deliverables.mjs",
+    "e2e:picker": "node scripts/e2e-picker-scroll.mjs",
+    "e2e:links": "node scripts/e2e-message-links.mjs",
+    "e2e:ohchat": "node scripts/e2e-ohchat.mjs",
+    "selftest:browserdevice": "electron-vite build && WORKSTATION_BROWSERDEVICETEST=1 electron . --user-data-dir=$(mktemp -d)"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "build": {
+    "appId": "com.oceanharness.workstation",
+    "productName": "Ocean Harness",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/**/third_party/**",
+      "!node_modules/**/*.md",
+      "!node_modules/**/*.map"
+    ],
+    "asarUnpack": [
+      "**/node_modules/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-setup.${ext}",
+      "files": [
+        "out/**/*",
+        "package.json",
+        "node_modules/**/*",
+        "!node_modules/**/third_party/**",
+        "!node_modules/**/*.md",
+        "!node_modules/**/*.map",
+        "!node_modules/**/prebuilds/{linux-*,darwin-*}",
+        "!node_modules/node-pty/build/**"
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "files": [
+        "out/**/*",
+        "package.json",
+        "node_modules/**/*",
+        "!node_modules/**/third_party/**",
+        "!node_modules/**/*.md",
+        "!node_modules/**/*.map",
+        "!node_modules/**/prebuilds/{linux-*,win32-*}",
+        "!node_modules/node-pty/build/**"
+      ],
+      "icon": "icon.icns",
+      "identity": "Ocean Harness Local Signing",
+      "timestamp": "none",
+      "signIgnore": [
+        "app[.]asar[.]unpacked/.*[.](js|mjs|cjs|ts|mts|cts|tsx|jsx|json|svg|yaml|yml|css|xml|txt|md|map|patch|h|hh|hxx|lm|bcmap|avif|png|webp|jpg|jpeg|gif|woff|woff2|ttf|otf|ico|wasm|swift|sor|xcd|mod|dtd|pfb|ui|soc|html|plist|a|o|cxx|s|proto|gyp|gypi|theme|icns)$",
+        "app[.]asar[.]unpacked/.*/(LICENSE|license|LICENCE|NOTICE|AUTHORS|CHANGELOG|README|Makefile)([.-].*)?$",
+        "app[.]asar[.]unpacked/.*/[.].*$"
+      ]
+    },
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources",
+        "filter": [
+          "icon.png",
+          "icon.ico",
+          "icon.icns",
+          "icon.svg"
+        ]
+      }
+    ]
+  },
+  "devDependencies": {
+    "@types/electron": "^1.4.38",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/yauzl": "^3.4.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.4.0",
+    "@deepseek-ai/cordis-plugin-group": "1.1.0",
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-anonymous-user-id": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-bash-local": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-error": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-fs": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-jobs": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm-deepseek": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-ptc-runtime": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-sandbox": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-sdk-protocol": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-persistence": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-query": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-telemetry": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session-title-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-shell": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-spill": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-util-workspace-path": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-workflow": "0.2.2-rc.5",
+    "@modelcontextprotocol/client": "2.2.0",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "docx-preview": "^0.4.1",
+    "node-pty": "1.2.0-beta.15",
+    "pdfjs-dist": "^6.5.438",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-markdown": "10.1.0",
+    "rehype-raw": "^7.0.0",
+    "rehype-sanitize": "^6.0.0",
+    "remark-gfm": "4.0.1",
+    "xlsx": "^0.18.5",
+    "yaml": "^2.9.1",
+    "yauzl": "^3.4.0"
+  }
+}
