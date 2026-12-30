@@ -1121,7 +1121,7 @@ function ChatArea(props: {
               <span>
                 智能体请求你操作浏览器：<strong>{handoff.reason}</strong>
                 <ApprovalCountdown expiresAt={handoff.deadline} label="后超时" />
-                <span className="dim small"> · 请在右侧面板里完成操作，完成后直接在输入框发一条消息即可</span>
+                <span className="dim small"> · 请在右侧面板里完成操作，完成后无需在输入框发消息，智能体会自动继续</span>
               </span>
             </div>
           ))}
