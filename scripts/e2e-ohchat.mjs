@@ -611,6 +611,11 @@ const OHCHAT_SCRIPT = `(async () => {
   ;[...document.querySelectorAll('.session-menu .menu-row')].find((n) => n.textContent?.includes('批量管理'))?.click()
   await sleep(300)
   step('bulk-bar', !!document.querySelector('.ohchat-bulk-bar'))
+  step(
+    'bulk-titles-visible',
+    rows().length > 0 && rows().every((r) => (r.querySelector('.title')?.getBoundingClientRect().width ?? 0) > 80),
+    rows().map((r) => r.querySelector('.title')?.getBoundingClientRect().width),
+  )
   for (const check of [...document.querySelectorAll('.ohchat-session-row .check')]) {
     if (!check.checked) check.click()
   }

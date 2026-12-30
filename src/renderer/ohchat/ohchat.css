@@ -122,7 +122,13 @@
 }
 .ohchat-session-row:hover .row-more,
 .ohchat-session-row .row-more.open { opacity: 1; }
-.ohchat-session-row .check { flex: none; margin-top: 2px; accent-color: var(--accent); }
+.ohchat-session-row .check {
+  flex: none;
+  width: auto;
+  padding: 0;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
 .ohchat-running-dot {
   flex: none;
   width: 7px;
