@@ -63,6 +63,14 @@ import {
 } from '../src/shared/toolContent.ts'
 import { PaneRegistry } from '../src/main/services/PaneRegistry.ts'
 import { PaneBridge } from '../src/main/services/PaneBridge.ts'
+import {
+  normalizeScrollDirection,
+  normalizeScrollAmount,
+  normalizeScrollWaitMs,
+  formatScrollLine,
+  buildScrollActionScript,
+  buildScrollStateScript,
+} from '../src/main/services/PaneScroll.ts'
 import { HumanHandoff, MAX_WAIT_SECONDS } from '../src/main/services/HumanHandoff.ts'
 import {
   foldStreamFrame,
@@ -5466,6 +5474,55 @@ test('patch: persona does not hard-code web_search (only present when the deploy
       `web_search mention must be conditional: ${line.trim()}`,
     )
   }
+})
+
+test('patch: browser discipline names pane_browser_scroll and forbids footer-text end-of-doc guesses', () => {
+  const yaml = renderPatch({ defaultModel: null, providers: [], mcpServers: [] }, '/abs/sessions')
+  assert.ok(yaml.includes('pane_browser_scroll'), 'persona must tell the model the scroll tool exists')
+  assert.ok(yaml.includes('atBottom'), 'persona must explain the scroll progress signal')
+  assert.ok(yaml.includes('评论(0)'), 'persona must forbid treating footer text as end-of-document proof')
+})
+
+test('pane scroll: direction/amount/wait normalize safely', () => {
+  assert.equal(normalizeScrollDirection(undefined), 'down')
+  assert.equal(normalizeScrollDirection('UP'), 'up')
+  assert.equal(normalizeScrollDirection('bottom'), 'bottom')
+  assert.equal(normalizeScrollDirection('left'), 'down')
+  assert.equal(normalizeScrollAmount(undefined), null)
+  assert.equal(normalizeScrollAmount(0), null)
+  assert.equal(normalizeScrollAmount(-5), null)
+  assert.equal(normalizeScrollAmount(500.4), 500)
+  assert.equal(normalizeScrollAmount(999999), 20000)
+  assert.equal(normalizeScrollWaitMs(undefined), 300)
+  assert.equal(normalizeScrollWaitMs(5000), 2000)
+  assert.equal(normalizeScrollWaitMs(0), 0)
+})
+
+test('pane scroll: progress line renders only for a complete scroll shape', () => {
+  const line = formatScrollLine({
+    container: '.bear-web-x-container', top: 1234, viewport: 860, content: 9800, atTop: false, atBottom: false,
+  })
+  assert.ok(line.startsWith('滚动: '))
+  assert.ok(line.includes('top=1234px'))
+  assert.ok(line.includes('atBottom=false'))
+  assert.ok(line.includes('容器=.bear-web-x-container'))
+  assert.equal(formatScrollLine(null), '')
+  assert.equal(formatScrollLine({ top: 1 }), '')
+})
+
+test('pane scroll: injected scripts pick a scroller, scroll by a screen and report state', () => {
+  const action = buildScrollActionScript('', 'down', null)
+  assert.ok(action.includes('pickScroller'))
+  assert.ok(action.includes('scrollTo'))
+  assert.ok(action.includes('overflowY'))
+  assert.ok(action.includes("Math.round(viewport * 0.8)"), 'default step is 80% of the viewport')
+  const targeted = buildScrollActionScript('.feed', 'bottom', 300)
+  assert.ok(targeted.includes('".feed"'))
+  assert.ok(targeted.includes('"bottom"'))
+  assert.ok(targeted.includes('300'))
+  const state = buildScrollStateScript('.feed')
+  assert.ok(state.includes('scrollInfoOf'))
+  assert.ok(state.includes('".feed"'))
 })
 
 

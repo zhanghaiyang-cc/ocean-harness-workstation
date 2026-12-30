@@ -377,8 +377,14 @@ export function focusPane(tabId: string): boolean {
 export function sendKey(tabId: string, key: string): void {
   const pane = panes.get(tabId)
   if (!pane) throw new Error(`标签页不存在: ${tabId}`)
-  pane.view.webContents.sendInputEvent({ type: 'keyDown', keyCode: key })
-  pane.view.webContents.sendInputEvent({ type: 'keyUp', keyCode: key })
+  const wc = pane.view.webContents
+  // Keyboard events go to the focused webContents, not to a view object. A
+  // pane that never received focus (e.g. opened by an agent while the user is
+  // typing in the chat column) silently drops every sendInputEvent, which
+  // looks like PageDown/End "not working" on the page.
+  wc.focus()
+  wc.sendInputEvent({ type: 'keyDown', keyCode: key })
+  wc.sendInputEvent({ type: 'keyUp', keyCode: key })
 }
 
 /** Test helper: report which panes exist and which are visible. */

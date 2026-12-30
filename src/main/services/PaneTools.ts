@@ -10,6 +10,15 @@ import * as browser from './EmbeddedBrowser.ts'
 import type { PaneRegistry } from './PaneRegistry.ts'
 import type { PaneBridge, ToolDefinition, ToolResult } from './PaneBridge.ts'
 import { MAX_WAIT_SECONDS, type HandoffState, type HumanHandoff } from './HumanHandoff.ts'
+import {
+  SCROLL_DETECT_FRAGMENT,
+  buildScrollActionScript,
+  buildScrollStateScript,
+  formatScrollLine,
+  normalizeScrollAmount,
+  normalizeScrollDirection,
+  normalizeScrollWaitMs,
+} from './PaneScroll.ts'
 
 /** DOM snapshot injected into the page; no DOM library, no network. */
 const SNAPSHOT_SCRIPT = `(() => {
@@ -35,6 +44,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     }
     return parts.join(' > ')
   }
+  ${SCROLL_DETECT_FRAGMENT}
   const candidates = [...document.querySelectorAll(
     'a[href], button, input, select, textarea, [role=button], [role=link], [onclick]'
   )].filter(visible).slice(0, 150)
@@ -42,6 +52,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     url: location.href,
     title: document.title,
     text: (document.body ? document.body.innerText : '').slice(0, 20000),
+    scroll: scrollInfoOf(pickScroller()),
     elements: candidates.map((el, index) => ({
       index,
       tag: el.tagName.toLowerCase(),
@@ -101,7 +112,9 @@ export function registerPaneTools(bridge: PaneBridge, deps: PaneToolsDeps): void
   const snapshot: ToolDefinition = {
     name: 'pane_browser_snapshot',
     description:
-      '读取当前页面：可读文本 + 可点击元素列表（带 selector），并附一张截图。截图不可用时自动降级为仅文本，不报错。',
+      '读取当前页面：可读文本（当前渲染区）+ 滚动进度 + 可点击元素列表（带 selector），并附一张截图。' +
+      '虚拟滚动页面（如飞书文档）只渲染视口附近的区块，文本只代表当前渲染区；' +
+      'atBottom=true 且再滚 top 不变才可判定到底，不要靠页脚文字判断。截图不可用时自动降级为仅文本，不报错。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,11 +155,13 @@ export function registerPaneTools(bridge: PaneBridge, deps: PaneToolsDeps): void
       url?: string
       title?: string
       text?: string
+      scroll?: unknown
       elements?: unknown[]
     } | null
     if (!dom) throw new Error('无法读取页面内容')
 
-    const header = `URL: ${dom.url ?? ''}\n标题: ${dom.title ?? ''}\n\n`
+    const scrollLine = formatScrollLine(dom.scroll)
+    const header = `URL: ${dom.url ?? ''}\n标题: ${dom.title ?? ''}\n${scrollLine ? `${scrollLine}\n` : ''}\n`
     const body = `${header}${dom.text ?? ''}\n\n可交互元素:\n${JSON.stringify(dom.elements ?? [], null, 2)}`
     const content: ToolResult['content'] = [text(body)]
     ctx.audit('pane_browser_snapshot', dom.url ?? tabId)
@@ -236,7 +251,12 @@ export function registerPaneTools(bridge: PaneBridge, deps: PaneToolsDeps): void
     const clicked = await browser.runInPane(
       tabId,
       `(() => { const el = document.querySelector(${JSON.stringify(selector)});
-         if (!el) return false; el.scrollIntoView({block:'center'}); el.click(); return true })()`,
+         if (!el) return false; el.scrollIntoView({block:'center'});
+         el.click();
+         // A DOM click does not move keyboard focus; focus the target so a
+         // following pane_browser_key / typing reaches it.
+         if (typeof el.focus === 'function') { try { el.focus({ preventScroll: true }) } catch {} }
+         return true })()`,
     )
     if (clicked !== true) {
       return { content: [text(`未找到元素: ${selector}`)], isError: true }
@@ -312,6 +332,70 @@ export function registerPaneTools(bridge: PaneBridge, deps: PaneToolsDeps): void
     await browser.sendKey(tabId, keyName)
     ctx.audit('pane_browser_key', keyName)
     return { content: [text(JSON.stringify({ ok: true }))] }
+  })
+
+  const scroll: ToolDefinition = {
+    name: 'pane_browser_scroll',
+    description:
+      '滚动页面或指定滚动容器，并返回滚动进度（top/viewport/content/atTop/atBottom）。' +
+      '虚拟滚动页面（如飞书文档、Feed）必须用它逐屏滚动：direction 默认 down，' +
+      'amount 为像素（默认视口高度的 80%），direction=top/bottom 直达顶/底；' +
+      '可选 selector 指定滚动容器，默认自动探测页面主滚动容器。' +
+      '每次滚动后会等待 waitMs（默认 300ms）让懒加载内容渲染，返回的 content 变大说明有新内容加载。' +
+      '滚动后如需读取新内容，再调用 pane_browser_snapshot。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'string' },
+        direction: {
+          type: 'string',
+          enum: ['down', 'up', 'top', 'bottom'],
+          description: '滚动方向，默认 down',
+        },
+        amount: { type: 'number', description: '滚动像素，默认视口高度的 80%' },
+        selector: { type: 'string', description: '可选：滚动容器的 CSS selector，默认自动探测' },
+        waitMs: { type: 'number', description: '滚动后等待懒加载渲染的毫秒数，默认 300，上限 2000' },
+      },
+      required: ['tabId'],
+    },
+  }
+
+  bridge.register(scroll, async (args, ctx) => {
+    const tabId = String(args.tabId ?? '')
+    const refused = gate(tabId, ctx.taskId)
+    if (refused) return refused
+    const direction = normalizeScrollDirection(args.direction)
+    const amount = normalizeScrollAmount(args.amount)
+    const waitMs = normalizeScrollWaitMs(args.waitMs)
+    const selector = typeof args.selector === 'string' ? args.selector.trim() : ''
+
+    const acted = (await browser.runInPane(tabId, buildScrollActionScript(selector, direction, amount))) as {
+      ok?: boolean
+      error?: string
+      before?: number
+      top?: number
+      viewport?: number
+      content?: number
+    } | null
+    if (!acted || acted.ok !== true) {
+      return { content: [text(acted?.error ?? '滚动失败')], isError: true }
+    }
+
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    const settled = (await browser.runInPane(tabId, buildScrollStateScript(selector))) as Record<string, unknown> | null
+    const afterTop = typeof settled?.top === 'number' ? settled.top : acted.top ?? 0
+    const afterContent = typeof settled?.content === 'number' ? settled.content : acted.content ?? 0
+    const before = acted.before ?? 0
+    const result = {
+      ok: true,
+      direction,
+      moved: afterTop !== before,
+      grew: afterContent > (acted.content ?? 0),
+      before,
+      ...(settled ?? {}),
+    }
+    ctx.audit('pane_browser_scroll', `${direction}${selector ? ` ${selector}` : ''}`)
+    return { content: [text(JSON.stringify(result, null, 2))] }
   })
 
   const navigate: ToolDefinition = {

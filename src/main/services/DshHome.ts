@@ -52,7 +52,10 @@ const BROWSER_DISCIPLINE = `你可以操作右侧面板的浏览器（工具名�
 3. 调用 request_human 之后只调用 mcp__panel__pane_browser_wait_human 等待，不要调用任何其它浏览器工具，也不要执行别的命令。
 4. wait_human 返回 still_waiting 就继续调用它；返回 timeout 就停下并向用户汇报卡在哪里，不要重试或绕过。
 5. 只操作你自己打开的标签页（pane_browser_open 返回的 tabId）。用户手动打开的标签页会被拒绝。
-6. 每次操作前先调用 pane_browser_snapshot 看当前页面，不要凭记忆点。`
+6. 每次操作前先调用 pane_browser_snapshot 看当前页面，不要凭记忆点。
+7. 要翻阅长页面或虚拟滚动页面（如飞书文档、Feed、聊天记录）时，用 pane_browser_scroll 逐屏滚动（direction=down/up/top/bottom），不要用 pane_browser_key 的 PageDown/End，也不要点空白处「碰运气滚动」。
+8. snapshot 返回的「滚动:」行给出滚动进度（top/viewport/content/atTop/atBottom）。虚拟滚动页面只渲染视口附近的区块，snapshot 文本只代表当前渲染区，不代表全文；判断「文档里没有某内容」之前，必须用 pane_browser_scroll 从头滚到尾（直到 atBottom=true 且再向 down 滚 moved=false），并确认 content 不再增长，不能凭页脚文字（如「评论(0)」）就认定已到底。
+9. 找不到滚动容器时，先 snapshot 看页面文本确认是否已到底，必要时给 pane_browser_scroll 传 selector 指定容器。`
 
 /** Effort levels a thinking-enabled model advertises, in escalation order. */
 const THINKING_LEVELS = ['low', 'medium', 'high'] as const
