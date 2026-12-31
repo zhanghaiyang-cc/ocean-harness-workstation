@@ -126,6 +126,8 @@ export const CMD = {
   storageInfo: 'app:storageInfo',
   computerStatus: 'computer:status',
   computerPermission: 'computer:requestPermission',
+  fullDiskAccessStatus: 'system:fullDiskAccessStatus',
+  fullDiskAccessOpen: 'system:openFullDiskAccess',
   defaultWorkspace: 'app:defaultWorkspace',
   openExternal: 'app:openExternal',
   copyText: 'app:copyText',

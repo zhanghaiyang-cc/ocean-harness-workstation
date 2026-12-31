@@ -25,6 +25,11 @@ interface ComputerStatus {
   launchApplication?: { name?: string; path?: string }
 }
 
+interface FullDiskAccessStatus {
+  supported: boolean
+  granted: boolean
+}
+
 const LANGUAGE_OPTIONS: ReadonlyArray<SelectOption<string>> = [{ value: 'zh-CN', label: '简体中文' }]
 
 const LINK_OPEN_OPTIONS: ReadonlyArray<SelectOption<General['linkOpen']>> = [
@@ -40,6 +45,7 @@ export function GeneralSettingsPanel({ general, onChange }: Props): React.JSX.El
   const [storage, setStorage] = useState<StorageInfo | null>(null)
   const [defaultWorkspace, setDefaultWorkspace] = useState<string | null>(null)
   const [computer, setComputer] = useState<ComputerStatus | null>(null)
+  const [fda, setFda] = useState<FullDiskAccessStatus | null>(null)
   const [granting, setGranting] = useState<string | null>(null)
 
   useEffect(() => {
@@ -55,6 +61,18 @@ export function GeneralSettingsPanel({ general, onChange }: Props): React.JSX.El
     }
     load()
     const timer = setInterval(load, 5000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void invoke<FullDiskAccessStatus>(CMD.fullDiskAccessStatus)
+        .then((next) => { if (alive) setFda(next) })
+        .catch(() => { if (alive) setFda(null) })
+    }
+    load()
+    const timer = setInterval(load, 3000)
     return () => { alive = false; clearInterval(timer) }
   }, [])
 
@@ -220,6 +238,37 @@ export function GeneralSettingsPanel({ general, onChange }: Props): React.JSX.El
           </button>
         </div>
       </section>
+
+      {fda?.supported ? (
+        <section className="settings-group">
+          <h5 className="group-title">系统权限</h5>
+          <div className="settings-row">
+            <div className="settings-row-text">
+              <strong>完全磁盘访问权限</strong>
+              <p className="dim small">
+                {fda.granted
+                  ? '已授权。任务可读取其他 App 的数据，不会再反复弹出「访问其他 App 的数据」授权框。'
+                  : '未授权。授予后任务读取其他 App 数据时不再反复弹窗；点击「去授权」会打开系统设置的完全磁盘访问权限页，把 Ocean Harness 加入列表并打开开关。'}
+              </p>
+            </div>
+            <div className="settings-row-control">
+              <span className={`dot ${fda.granted ? 'ok' : ''}`} />
+              <button
+                className="outline small"
+                disabled={granting !== null}
+                onClick={() => {
+                  setGranting('fda')
+                  void invoke(CMD.fullDiskAccessOpen)
+                    .catch(() => undefined)
+                    .finally(() => setGranting(null))
+                }}
+              >
+                {granting === 'fda' ? '已打开设置…' : '去授权'}
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       <section className="settings-group">
         <h5 className="group-title">电脑控制</h5>

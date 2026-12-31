@@ -1083,6 +1083,14 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
     if (permission !== 'accessibility' && permission !== 'screenRecording') throw new Error('参数错误')
     return computerService.requestPermission(permission)
   })
+  handle(CMD.fullDiskAccessStatus, async () => {
+    const { fullDiskAccessStatus } = await import('./services/FullDiskAccess.ts')
+    return fullDiskAccessStatus()
+  })
+  handle(CMD.fullDiskAccessOpen, async () => {
+    const { openFullDiskAccessSettings } = await import('./services/FullDiskAccess.ts')
+    await openFullDiskAccessSettings()
+  })
   handle(CMD.openExternal, async (event, url: unknown) => {
     if (typeof url !== 'string') throw new Error('参数错误')
     // Honour the "link open" preference. Links rendered by MarkdownDoc call

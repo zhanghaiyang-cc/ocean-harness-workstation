@@ -7550,3 +7550,25 @@ test('computer IPC channels exist in main and renderer and the overlay event is 
   assert.ok(rendererSrc.includes("computerStatus: 'computer:status'"))
   assert.ok(preloadSrc.includes('onOverlay'))
 })
+
+test('full disk access IPC channels exist in main and renderer and point at the Privacy_AllFiles pane', () => {
+  const mainSrc = readFileSyncNode(new URL('../src/main/ipc.ts', import.meta.url), 'utf8')
+  const rendererSrc = readFileSyncNode(new URL('../src/renderer/store.ts', import.meta.url), 'utf8')
+  assert.ok(mainSrc.includes("fullDiskAccessStatus: 'system:fullDiskAccessStatus'"))
+  assert.ok(mainSrc.includes("fullDiskAccessOpen: 'system:openFullDiskAccess'"))
+  assert.ok(rendererSrc.includes("fullDiskAccessStatus: 'system:fullDiskAccessStatus'"))
+  assert.ok(rendererSrc.includes("fullDiskAccessOpen: 'system:openFullDiskAccess'"))
+})
+
+test('full disk access probe: non-darwin is unsupported, missing TCC.db reads as not granted', async () => {
+  const { fullDiskAccessStatus, FDA_SETTINGS_URL } = await import('../src/main/services/FullDiskAccess.ts')
+  assert.equal(FDA_SETTINGS_URL, 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles')
+  assert.deepEqual(fullDiskAccessStatus('win32', '/tmp'), { supported: false, granted: false })
+  const dir = mkdTmp('oh-fda-status-')
+  try {
+    // No Library/Application Support/com.apple.TCC/TCC.db under the temp home.
+    assert.deepEqual(fullDiskAccessStatus('darwin', dir), { supported: true, granted: false })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

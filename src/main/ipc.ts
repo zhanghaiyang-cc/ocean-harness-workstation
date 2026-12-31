@@ -94,6 +94,8 @@ export const CMD = {
   storageInfo: 'app:storageInfo',
   computerStatus: 'computer:status',
   computerPermission: 'computer:requestPermission',
+  fullDiskAccessStatus: 'system:fullDiskAccessStatus',
+  fullDiskAccessOpen: 'system:openFullDiskAccess',
   /** Absolute path of the effective default workspace; created on demand. */
   defaultWorkspace: 'app:defaultWorkspace',
   openExternal: 'app:openExternal',
