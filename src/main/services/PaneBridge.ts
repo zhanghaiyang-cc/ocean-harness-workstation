@@ -53,6 +53,12 @@ export class PaneBridge {
   private readonly grants = new Map<string, Grant>()
   private readonly tools = new Map<string, { definition: ToolDefinition; handler: ToolHandler }>()
   private onAudit: (taskId: string, tool: string, summary: string) => void = () => {}
+  /** ACP `name` (tool prefix `mcp__<serverName>__`); one bridge instance per feature. */
+  readonly serverName: string
+
+  constructor(serverName = 'panel') {
+    this.serverName = serverName
+  }
 
   /** Keep tokens out of every log sink the bridge owns. */
   setAuditSink(sink: (taskId: string, tool: string, summary: string) => void): void {
@@ -103,7 +109,7 @@ export class PaneBridge {
   mcpServerEntry(token: string): AcpMcpServerEntry {
     return {
       type: 'http',
-      name: 'panel',
+      name: this.serverName,
       url: `http://127.0.0.1:${this.port}/mcp`,
       headers: [{ name: 'Authorization', value: `Bearer ${token}` }],
     }
@@ -179,7 +185,7 @@ export class PaneBridge {
       return {
         protocolVersion: params.protocolVersion ?? '2025-03-26',
         capabilities: { tools: {} },
-        serverInfo: { name: 'panel', version: '0.1.0' },
+        serverInfo: { name: this.serverName, version: '0.1.0' },
       }
     }
     // dsh probes this before initialize; an empty result keeps it on the legacy path.

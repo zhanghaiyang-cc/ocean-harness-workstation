@@ -27,6 +27,7 @@ const DEFAULT_GENERAL: GeneralSettings = {
   extraWritableDirs: [],
   skillAutoUpdate: true,
   bundleAutoUpdate: true,
+  computerControl: false,
 }
 
 export const DEFAULT_PLAN: PlanSettings = {

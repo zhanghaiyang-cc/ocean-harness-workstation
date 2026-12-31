@@ -124,6 +124,8 @@ export const CMD = {
   setCollaboration: 'settings:setCollaboration',
   collabStatus: 'collab:status',
   storageInfo: 'app:storageInfo',
+  computerStatus: 'computer:status',
+  computerPermission: 'computer:requestPermission',
   defaultWorkspace: 'app:defaultWorkspace',
   openExternal: 'app:openExternal',
   copyText: 'app:copyText',

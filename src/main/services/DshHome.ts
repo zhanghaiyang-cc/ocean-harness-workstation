@@ -57,6 +57,30 @@ const BROWSER_DISCIPLINE = `你可以操作右侧面板的浏览器（工具名�
 8. snapshot 返回的「滚动:」行给出滚动进度（top/viewport/content/atTop/atBottom）。虚拟滚动页面只渲染视口附近的区块，snapshot 文本只代表当前渲染区，不代表全文；判断「文档里没有某内容」之前，必须用 pane_browser_scroll 从头滚到尾（直到 atBottom=true 且再向 down 滚 moved=false），并确认 content 不再增长，不能凭页脚文字（如「评论(0)」）就认定已到底。
 9. 找不到滚动容器时，先 snapshot 看页面文本确认是否已到底，必要时给 pane_browser_scroll 传 selector 指定容器。`
 
+/**
+ * System-level computer-use discipline. Only mounted into the persona when the
+ * user turned on「启用电脑控制」— phrased against the tool names under
+ * `mcp__computer__*`, so a task without that MCP server never matches.
+ */
+const COMPUTER_DISCIPLINE = `你可以用电脑控制工具（工具名以 mcp__computer__ 开头）直接操控这台 Mac：读应用窗口的无障碍树、截图、模拟鼠标点击/拖拽/滚动与键盘输入。操作时用户屏幕上会实时显示一个深蓝偏灰的光标与拖拽轨迹，所以动作要稳、可理解，不要连点乱点。
+
+标准流程：
+1. 先调用 capabilities 查看辅助功能 / 屏幕录制权限与锁屏状态；权限不足时告诉用户去「设置 → 通用 → 电脑控制」点击「去授权」，为 DSH Computer Use 开启权限后重试，不要反复重试到超时。
+2. list_apps 或 find_apps 找到目标应用，get_app 拿到 appHandle（未运行会后台拉起）。
+3. list_windows 看窗口；先 get_state（拿到 tree 文本、元素编号与 snapshotId）和/或 screenshot（拿到图像与像素坐标）。
+4. 用 elementId（配合 snapshotId）或截图像素坐标操作：click / drag / scroll / invoke / set_value / perform_action / type_text / press_key / paste_text。
+5. 每次操作后重新 get_state 或 screenshot 验证结果，不要凭记忆连点。
+
+坐标与规则：
+- 绝对像素坐标必须基于最近一次 screenshot 回传的像素尺寸（pixelWidth × pixelHeight）；也可以传 relative:true 用 0–999 千分比；元素用 get_state 树行首的 [n] 编号作 elementId。
+- 返回 FOREGROUND_REQUIRED 时先 activate_app 再重新观察；返回 STALE_SNAPSHOT / WINDOW_CHANGED 时重新 get_state 或 screenshot；返回 SCREENSHOT_REQUIRED 时先 screenshot；不要原样重复失败调用。
+- 只操作当前任务需要的窗口，不要动其它无关应用或用户正在编辑的内容。
+
+必须遵守：
+1. 绝不自己输入密码、银行卡号、验证码等敏感信息；需要登录/验证时停下来请用户亲自操作。
+2. 发送消息、提交订单、付款、删除或覆盖数据等不可逆操作之前，先用正文向用户说明并等用户确认。
+3. 不知道某个控件是什么就不要点；每次输入后检查是否生效，出错就停下向用户汇报，不要盲目重试。`
+
 /** Effort levels a thinking-enabled model advertises, in escalation order. */
 const THINKING_LEVELS = ['low', 'medium', 'high'] as const
 
@@ -209,7 +233,8 @@ export function renderPatch(settings: AppSettings, sessionsDir?: string, skills 
   lines.push('- id: system-prompt')
   lines.push('  config:')
   lines.push('    personaSuffix: |-')
-  const persona = `${BROWSER_DISCIPLINE}\n\n${SOURCING_DISCIPLINE}\n\n${workspaceDisciplineText(
+  const computer = settings.general?.computerControl === true ? `\n\n${COMPUTER_DISCIPLINE}` : ''
+  const persona = `${BROWSER_DISCIPLINE}${computer}\n\n${SOURCING_DISCIPLINE}\n\n${workspaceDisciplineText(
     resolveDefaultWorkspaceRoot(settings.general?.workspaceRoot),
   )}`
   for (const line of [persona, skills].filter(Boolean).join('\n\n').split('\n')) lines.push(`      ${line}`)

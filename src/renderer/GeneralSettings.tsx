@@ -16,6 +16,15 @@ interface StorageInfo {
   freeBytes: number
 }
 
+interface ComputerStatus {
+  available: boolean
+  reason?: string
+  platform?: string
+  accessibility?: boolean
+  screenRecording?: boolean
+  launchApplication?: { name?: string; path?: string }
+}
+
 const LANGUAGE_OPTIONS: ReadonlyArray<SelectOption<string>> = [{ value: 'zh-CN', label: '简体中文' }]
 
 const LINK_OPEN_OPTIONS: ReadonlyArray<SelectOption<General['linkOpen']>> = [
@@ -30,9 +39,23 @@ const LINK_OPEN_OPTIONS: ReadonlyArray<SelectOption<General['linkOpen']>> = [
 export function GeneralSettingsPanel({ general, onChange }: Props): React.JSX.Element {
   const [storage, setStorage] = useState<StorageInfo | null>(null)
   const [defaultWorkspace, setDefaultWorkspace] = useState<string | null>(null)
+  const [computer, setComputer] = useState<ComputerStatus | null>(null)
+  const [granting, setGranting] = useState<string | null>(null)
 
   useEffect(() => {
     void invoke<StorageInfo>(CMD.storageInfo).then(setStorage).catch(() => setStorage(null))
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void invoke<ComputerStatus>(CMD.computerStatus)
+        .then((next) => { if (alive) setComputer(next) })
+        .catch(() => { if (alive) setComputer(null) })
+    }
+    load()
+    const timer = setInterval(load, 5000)
+    return () => { alive = false; clearInterval(timer) }
   }, [])
 
   useEffect(() => {
@@ -196,6 +219,78 @@ export function GeneralSettingsPanel({ general, onChange }: Props): React.JSX.El
             添加目录
           </button>
         </div>
+      </section>
+
+      <section className="settings-group">
+        <h5 className="group-title">电脑控制</h5>
+        <Row
+          title="启用电脑控制"
+          hint="开启后，任务可用 mcp__computer__ 工具模拟鼠标键盘操控整台电脑（点击、拖拽、输入等）；操作时屏幕上会显示深蓝偏灰的光标与拖拽轨迹。仅 macOS 可用。"
+        >
+          <button
+            className={`switch ${general.computerControl ? 'on' : ''}`}
+            disabled={computer?.available === false}
+            onClick={() => void onChange({ computerControl: !general.computerControl })}
+            aria-pressed={general.computerControl}
+          >
+            <span />
+          </button>
+        </Row>
+        {computer === null ? (
+          <p className="dim small">正在检查电脑控制组件…</p>
+        ) : !computer.available ? (
+          <p className="dim small">{computer.reason ?? '当前环境不支持电脑控制。'}</p>
+        ) : (
+          <>
+            <p className="dim small">
+              需要为 <strong>{computer.launchApplication?.name ?? 'DSH Computer Use'}</strong> 授予系统权限（辅助功能用于读控件与输入，屏幕录制用于截图）。点击「去授权」会打开系统设置并显示拖拽引导。
+            </p>
+            <div className="settings-row">
+              <div className="settings-row-text">
+                <strong>辅助功能</strong>
+                <p className="dim small">{computer.accessibility ? '已授权' : '未授权'}</p>
+              </div>
+              <div className="settings-row-control">
+                <span className={`dot ${computer.accessibility ? 'ok' : ''}`} />
+                <button
+                  className="outline small"
+                  disabled={granting !== null}
+                  onClick={() => {
+                    setGranting('accessibility')
+                    void invoke(CMD.computerPermission, 'accessibility')
+                      .then((next) => setComputer(next as ComputerStatus))
+                      .catch(() => undefined)
+                      .finally(() => setGranting(null))
+                  }}
+                >
+                  {granting === 'accessibility' ? '已打开设置…' : '去授权'}
+                </button>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-text">
+                <strong>屏幕录制</strong>
+                <p className="dim small">{computer.screenRecording ? '已授权' : '未授权'}</p>
+              </div>
+              <div className="settings-row-control">
+                <span className={`dot ${computer.screenRecording ? 'ok' : ''}`} />
+                <button
+                  className="outline small"
+                  disabled={granting !== null}
+                  onClick={() => {
+                    setGranting('screenRecording')
+                    void invoke(CMD.computerPermission, 'screenRecording')
+                      .then((next) => setComputer(next as ComputerStatus))
+                      .catch(() => undefined)
+                      .finally(() => setGranting(null))
+                  }}
+                >
+                  {granting === 'screenRecording' ? '已打开设置…' : '去授权'}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
       <section className="settings-group">

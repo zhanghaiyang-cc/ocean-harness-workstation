@@ -2176,3 +2176,23 @@ button.ghost.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--
 .goal-list li svg { flex: none; margin-top: 2px; color: var(--accent); }
 .goal-pane-reset { display: flex; align-items: center; gap: 10px; }
 .goal-pane-saved { color: var(--accent); }
+
+/* Simulated-pointer overlay page (#overlay): transparent, no chrome. */
+html.overlay-mode, html.overlay-mode body, html.overlay-mode #root { background: transparent !important; }
+.cursor-overlay { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.cursor-overlay-pointer { position: absolute; pointer-events: none; transform: translate(-1px, -1px); }
+.cursor-overlay-ripple {
+  position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+  border: 2px solid #4A5A78; border-radius: 50%;
+  animation: cursor-ripple .55s ease-out forwards;
+}
+@keyframes cursor-ripple {
+  0% { transform: scale(.35); opacity: .95; }
+  100% { transform: scale(4.2); opacity: 0; }
+}
+.cursor-overlay-scroll {
+  position: absolute; font-size: 16px; font-weight: 700; color: #3D4B63;
+  text-shadow: 0 0 3px #E8EDF5; animation: cursor-scroll-fade 1.4s ease-out forwards;
+}
+@keyframes cursor-scroll-fade { 0% { opacity: .95; } 100% { opacity: 0; } }
+.cursor-overlay-trail { position: absolute; inset: 0; pointer-events: none; }

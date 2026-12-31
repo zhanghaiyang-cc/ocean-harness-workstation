@@ -110,7 +110,8 @@
       "signIgnore": [
         "app[.]asar[.]unpacked/.*[.](js|mjs|cjs|ts|mts|cts|tsx|jsx|json|svg|yaml|yml|css|xml|txt|md|map|patch|h|hh|hxx|lm|bcmap|avif|png|webp|jpg|jpeg|gif|woff|woff2|ttf|otf|ico|wasm|swift|sor|xcd|mod|dtd|pfb|ui|soc|html|plist|a|o|cxx|s|proto|gyp|gypi|theme|icns)$",
         "app[.]asar[.]unpacked/.*/(LICENSE|license|LICENCE|NOTICE|AUTHORS|CHANGELOG|README|Makefile)([.-].*)?$",
-        "app[.]asar[.]unpacked/.*/[.].*$"
+        "app[.]asar[.]unpacked/.*/[.].*$",
+        "app[.]asar[.]unpacked/.*/DSH Computer Use[.]app/.*"
       ]
     },
     "npmRebuild": false,

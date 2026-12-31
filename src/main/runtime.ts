@@ -40,6 +40,9 @@ import * as terminal from './services/TerminalService.ts'
 import { PaneBridge } from './services/PaneBridge.ts'
 import { PaneRegistry } from './services/PaneRegistry.ts'
 import { registerPaneTools } from './services/PaneTools.ts'
+import { ComputerService } from './services/ComputerService.ts'
+import { registerComputerTools } from './services/ComputerTools.ts'
+import { CursorOverlay } from './services/CursorOverlay.ts'
 import { HumanHandoff } from './services/HumanHandoff.ts'
 import { stagePastedImage } from './services/PastedImage.ts'
 import { ensureDefaultWorkspace, resolveDefaultWorkspaceRoot } from './services/DefaultWorkspace.ts'
@@ -316,6 +319,21 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
     tasks.appendAuditMarker(taskId, 'info', `浏览器工具 ${tool} · ${summary}`)
   })
 
+  // System-level computer use: its own MCP bridge (`mcp__computer__*`), a
+  // direct JSONL connection to the signed helper shipped in the dsh install,
+  // and a click-through overlay that draws the simulated pointer on screen.
+  const resolveRenderer = (): { url?: string; file?: string } =>
+    process.env.ELECTRON_RENDERER_URL
+      ? { url: process.env.ELECTRON_RENDERER_URL }
+      : { file: join(__dirname, '../renderer/index.html') }
+  const computerBridge = new PaneBridge('computer')
+  const cursorOverlay = new CursorOverlay({ preloadPath: preloadPathFor(__dirname), resolveRenderer })
+  const computerService = new ComputerService()
+  registerComputerTools(computerBridge, { service: computerService, overlay: cursorOverlay })
+  computerBridge.setAuditSink((taskId, tool, summary) => {
+    tasks.appendAuditMarker(taskId, 'info', `电脑操作 ${tool}${summary ? ` · ${summary}` : ''}`)
+  })
+
   // Local-only automatic tasks. Execution reuses TaskService, so the scheduler is
 // constructed first and attached to the task service just below.
   ensureAppUserModelId()
@@ -437,12 +455,18 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
       for (const pending of approvals.list(taskId)) approvals.decide(pending.id, 'allow-once')
     },
     paneBridgeEntries: (taskId) => {
-      if (!paneBridge.started) return []
-      return [paneBridge.mcpServerEntry(paneBridge.mintToken(taskId))]
+      const entries: unknown[] = []
+      if (paneBridge.started) entries.push(paneBridge.mcpServerEntry(paneBridge.mintToken(taskId)))
+      if (computerBridge.started && currentSettings().general.computerControl) {
+        entries.push(computerBridge.mcpServerEntry(computerBridge.mintToken(taskId)))
+      }
+      return entries
     },
     releasePaneBridge: (taskId) => {
       handoff.cancelTask(taskId)
       paneBridge.revokeTask(taskId)
+      computerBridge.revokeTask(taskId)
+      computerService.releaseTask(taskId)
       for (const tabId of paneRegistry.releaseTask(taskId)) {
         const win = getWindow()
         if (win) browser.closeBrowserTab(win, tabId)
@@ -539,6 +563,9 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
   // with failOnStartupError, so a late bridge would fail the whole session.
   void paneBridge.start().catch((error: unknown) => {
     console.error('panel bridge 启动失败', error instanceof Error ? error.message : String(error))
+  })
+  void computerBridge.start().catch((error: unknown) => {
+    console.error('computer bridge 启动失败', error instanceof Error ? error.message : String(error))
   })
 
   // The stream sink may fail without blocking anything: the plugin then cannot
@@ -1032,6 +1059,7 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
     }
     if (typeof p.skillAutoUpdate === 'boolean') allowed.skillAutoUpdate = p.skillAutoUpdate
     if (typeof p.bundleAutoUpdate === 'boolean') allowed.bundleAutoUpdate = p.bundleAutoUpdate
+    if (typeof p.computerControl === 'boolean') allowed.computerControl = p.computerControl
     const next = settings.setGeneral(allowed)
     // Materialize the (possibly new) default workspace immediately so the user
     // sees the folder they just pointed the app at.
@@ -1049,6 +1077,11 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
   handle(CMD.storageInfo, async () => {
     const { getStorageInfo } = await import('./services/StorageInfo.ts')
     return getStorageInfo(dshHome)
+  })
+  handle(CMD.computerStatus, () => computerService.status())
+  handle(CMD.computerPermission, (_e, permission: unknown) => {
+    if (permission !== 'accessibility' && permission !== 'screenRecording') throw new Error('参数错误')
+    return computerService.requestPermission(permission)
   })
   handle(CMD.openExternal, async (event, url: unknown) => {
     if (typeof url !== 'string') throw new Error('参数错误')
@@ -1700,6 +1733,9 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
       handoff.expireAll()
       paneRegistry.clear()
       void paneBridge.stop()
+      void computerBridge.stop()
+      computerService.shutdown()
+      cursorOverlay.destroy()
       void streamBridge.stop()
       void memoryBridge.stop()
       void deliverableBridge.stop()

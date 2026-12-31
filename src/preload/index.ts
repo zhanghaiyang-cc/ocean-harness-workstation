@@ -47,6 +47,7 @@ const api = {
   onOhChatRun: (handler: (payload: unknown) => void) => subscribe('evt:ohchatRun', handler),
   onOhChatRunState: (handler: (payload: unknown) => void) => subscribe('evt:ohchatRunState', handler),
   onTheme: (handler: (payload: unknown) => void) => subscribe('evt:theme', handler),
+  onOverlay: (handler: (payload: unknown) => void) => subscribe('evt:overlay', handler),
 }
 
 contextBridge.exposeInMainWorld('api', api)

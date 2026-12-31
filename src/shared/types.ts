@@ -404,6 +404,8 @@ export interface GeneralSettings {
   /** Auto-update toggles (features not implemented yet). */
   skillAutoUpdate: boolean
   bundleAutoUpdate: boolean
+  /** Master switch for system-level mouse/keyboard control (Computer Use). Default off. */
+  computerControl: boolean
 }
 
 export interface CollaborationSettings {

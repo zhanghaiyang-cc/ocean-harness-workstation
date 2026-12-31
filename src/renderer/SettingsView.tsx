@@ -377,5 +377,5 @@ function NodePathField({ current }: { current: string }): React.JSX.Element {
 }
 
 function defaultGeneral(): GeneralSettings {
-  return { language: 'zh-CN', fontScale: 3, linkOpen: 'embedded', skillAutoUpdate: true, bundleAutoUpdate: true }
+  return { language: 'zh-CN', fontScale: 3, linkOpen: 'embedded', skillAutoUpdate: true, bundleAutoUpdate: true, computerControl: false }
 }

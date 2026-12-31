@@ -92,6 +92,8 @@ export const CMD = {
   setCollaboration: 'settings:setCollaboration',
   collabStatus: 'collab:status',
   storageInfo: 'app:storageInfo',
+  computerStatus: 'computer:status',
+  computerPermission: 'computer:requestPermission',
   /** Absolute path of the effective default workspace; created on demand. */
   defaultWorkspace: 'app:defaultWorkspace',
   openExternal: 'app:openExternal',
@@ -303,4 +305,6 @@ export const EVT = {
   ohchatRunState: 'evt:ohchatRunState',
   /** Theme key changed in another window. */
   theme: 'evt:theme',
+  /** One simulated-input marker for the transparent cursor overlay. */
+  overlay: 'evt:overlay',
 } as const

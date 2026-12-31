@@ -7474,3 +7474,79 @@ test('browser device IPC channel exists in main and renderer', () => {
   assert.ok(mainSrc.includes("browserDevice: 'browser:device'"))
   assert.ok(rendererSrc.includes("browserDevice: 'browser:device'"))
 })
+
+// ---------------------------------------------------------------------------
+// Computer Use: geometry, server naming, persona discipline, settings default
+// ---------------------------------------------------------------------------
+
+test('computer geometry: pixel coordinates scale from the delivered screenshot (Retina 2x)', async () => {
+  const { toLocalPoint, toGlobalPoint, elementCenter } = await import('../src/main/services/ComputerService.ts')
+  // Window 800x600 points; screenshot delivered as 1600x1200 pixels (2x).
+  const frame = { bounds: { x: 100, y: 50, width: 800, height: 600 }, image: { width: 1600, height: 1200 } }
+  assert.deepEqual(toLocalPoint(frame, { x: 400, y: 300 }), { x: 200, y: 150 })
+  // The last screenshot pixel stays inside the window (clamped to width-1 / height-1).
+  assert.deepEqual(toLocalPoint(frame, { x: 1599, y: 1199 }), { x: 799, y: 599 })
+  assert.deepEqual(toGlobalPoint(frame, { x: 200, y: 150 }), { x: 300, y: 200 })
+  // Out-of-range pixels are refused.
+  assert.throws(() => toLocalPoint(frame, { x: 1600, y: 0 }), /坐标超出/)
+  // Relative thousandths clamp to the last point inside the window.
+  assert.deepEqual(toLocalPoint(frame, { x: 500, y: 500, relative: true }), { x: 400, y: 300 })
+  assert.deepEqual(toLocalPoint(frame, { x: 999, y: 999, relative: true }), { x: 799, y: 599 })
+  // Absolute pixels need a fresh screenshot.
+  assert.throws(() => toLocalPoint({ bounds: frame.bounds }, { x: 1, y: 1 }), /尚未截图/)
+  // Element center in global screen points.
+  assert.deepEqual(elementCenter([10, 20, 100, 40]), { x: 60, y: 40 })
+  assert.equal(elementCenter(null), null)
+  assert.equal(elementCenter([1, 2]), null)
+})
+
+test('computer geometry: relative coordinates work from a get_state observation without a screenshot', async () => {
+  const { toLocalPoint } = await import('../src/main/services/ComputerService.ts')
+  const frame = { bounds: { x: 0, y: 0, width: 1000, height: 500 } }
+  assert.deepEqual(toLocalPoint(frame, { x: 0, y: 0, relative: true }), { x: 0, y: 0 })
+  assert.deepEqual(toLocalPoint(frame, { x: 1000, y: 250, relative: true }), { x: 999, y: 125 })
+})
+
+test('computer bridge: server name selects the tool prefix without changing the default', () => {
+  const panel = new PaneBridge()
+  assert.equal(panel.serverName, 'panel')
+  assert.equal(panel.mcpServerEntry('t').name, 'panel')
+  const computer = new PaneBridge('computer')
+  assert.equal(computer.mcpServerEntry('t').name, 'computer')
+  assert.ok(computer.mcpServerEntry('t').url.startsWith('http://127.0.0.1:'))
+})
+
+test('patch: computer discipline is mounted only when computerControl is on', () => {
+  const off = renderPatch({ defaultModel: null, providers: [], mcpServers: [], general: { computerControl: false } }, '/abs/sessions')
+  assert.ok(!off.includes('mcp__computer__'), 'discipline must be absent when the switch is off')
+  const on = renderPatch({ defaultModel: null, providers: [], mcpServers: [], general: { computerControl: true } }, '/abs/sessions')
+  assert.ok(on.includes('mcp__computer__'), 'discipline must name the computer tool namespace')
+  assert.ok(on.includes('绝不自己输入密码'), 'discipline must forbid typing passwords')
+  assert.ok(on.includes('不可逆操作'), 'discipline must require confirmation for irreversible actions')
+  assert.ok(on.includes('深蓝偏灰'), 'discipline must tell the model the pointer marker is visible')
+})
+
+test('settings: older files default computerControl to off and setGeneral can toggle it', async () => {
+  const { SettingsService } = await import('../src/main/services/SettingsService.ts')
+  const dir = mkdTmp('oh-computer-settings-')
+  try {
+    const service = new SettingsService(dir)
+    assert.equal(service.read().general.computerControl, false)
+    const next = service.setGeneral({ computerControl: true })
+    assert.equal(next.general.computerControl, true)
+    assert.equal(new SettingsService(dir).read().general.computerControl, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('computer IPC channels exist in main and renderer and the overlay event is exposed', () => {
+  const mainSrc = readFileSyncNode(new URL('../src/main/ipc.ts', import.meta.url), 'utf8')
+  const rendererSrc = readFileSyncNode(new URL('../src/renderer/store.ts', import.meta.url), 'utf8')
+  const preloadSrc = readFileSyncNode(new URL('../src/preload/index.ts', import.meta.url), 'utf8')
+  assert.ok(mainSrc.includes("computerStatus: 'computer:status'"))
+  assert.ok(mainSrc.includes("computerPermission: 'computer:requestPermission'"))
+  assert.ok(mainSrc.includes("overlay: 'evt:overlay'"))
+  assert.ok(rendererSrc.includes("computerStatus: 'computer:status'"))
+  assert.ok(preloadSrc.includes('onOverlay'))
+})

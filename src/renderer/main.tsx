@@ -96,6 +96,7 @@ import { SidePanel } from './SidePanel.tsx'
 import { DeleteSessionDialog, RenameSessionDialog } from './SessionMenu.tsx'
 import { DeleteWorkspaceDialog } from './WorkspaceMenu.tsx'
 import { WorkspaceIcon, workspaceColor } from './workspaceStyle.tsx'
+import { CursorOverlayHost } from './CursorOverlayHost.tsx'
 
 declare global {
   interface Window {
@@ -1517,8 +1518,11 @@ function filteredTasks(
 // The detached file window loads this same bundle with `#detach`; it shows one
 // viewer and nothing else, so the app shell must not mount for it. OhChat is
 // the second detached surface (`#ohchat`): backend account chat, own window.
+// `#overlay` is the transparent cursor overlay for computer-use markers.
 const detached = window.location.hash.includes('detach')
 const ohchat = window.location.hash.includes('ohchat')
+const overlay = window.location.hash.includes('overlay')
+if (overlay) document.documentElement.classList.add('overlay-mode')
 createRoot(document.getElementById('root') as HTMLElement).render(
-  ohchat ? <OhChatHost /> : detached ? <DetachHost /> : <App />,
+  overlay ? <CursorOverlayHost /> : ohchat ? <OhChatHost /> : detached ? <DetachHost /> : <App />,
 )
