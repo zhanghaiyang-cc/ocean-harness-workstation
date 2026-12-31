@@ -1,6 +1,6 @@
 {
   "name": "ocean-harness-workstation",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Ocean Harness：本地 AI 开发工作台",
   "main": "out/main/bootstrap.js",
   "scripts": {
