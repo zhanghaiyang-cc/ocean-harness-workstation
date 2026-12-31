@@ -33,6 +33,7 @@ import { clearDraft } from './composerDrafts.ts'
 export const CMD = {
   ping: 'app:ping',
   pickDirectory: 'app:pickDirectory',
+  pickDirectories: 'app:pickDirectories',
   pickFiles: 'app:pickFiles',
   revealPath: 'app:revealPath',
   readImagePreview: 'app:readImagePreview',

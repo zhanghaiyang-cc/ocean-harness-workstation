@@ -7,6 +7,7 @@ import { ipcMain, type BrowserWindow } from 'electron'
 export interface IpcDeps {
   getWindow: () => BrowserWindow | null
   pickDirectory: () => Promise<string | null>
+  pickDirectories: () => Promise<string[]>
   /** `defaultPath` seeds the dialog: a directory or an existing file path. */
   pickFiles: (defaultPath?: string) => Promise<string[]>
   revealPath: (path: string) => void
@@ -15,6 +16,7 @@ export interface IpcDeps {
 export const CMD = {
   ping: 'app:ping',
   pickDirectory: 'app:pickDirectory',
+  pickDirectories: 'app:pickDirectories',
   pickFiles: 'app:pickFiles',
   revealPath: 'app:revealPath',
   /** Local image as a data URL, for composer thumbnails and the viewer. */
@@ -235,6 +237,7 @@ export const CMD = {
 export function registerIpc(deps: IpcDeps): void {
   // `app:ping` is owned by the runtime module (kept here as a name only).
   ipcMain.handle(CMD.pickDirectory, () => deps.pickDirectory())
+  ipcMain.handle(CMD.pickDirectories, () => deps.pickDirectories())
   ipcMain.handle(CMD.pickFiles, (_event, defaultPath: unknown) =>
     deps.pickFiles(typeof defaultPath === 'string' && defaultPath.length > 0 ? defaultPath : undefined),
   )

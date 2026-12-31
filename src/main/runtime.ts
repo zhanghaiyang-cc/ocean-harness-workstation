@@ -600,6 +600,14 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
       const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
       return result.canceled ? null : (result.filePaths[0] ?? null)
     },
+    pickDirectories: async () => {
+      const { dialog } = await import('electron')
+      const result = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory', 'multiSelections'],
+        title: '添加文件夹',
+      })
+      return result.canceled ? [] : result.filePaths
+    },
     pickFiles: async (defaultPath?: string) => {
       const { dialog } = await import('electron')
       const result = await dialog.showOpenDialog({

@@ -26,15 +26,29 @@ export function WorkspaceDialog({ initial, onClose, onSubmit }: Props): React.JS
   const [error, setError] = useState<string | null>(null)
 
   const addFolder = async (): Promise<void> => {
-    const picked = await invoke<string | null>(CMD.pickDirectory)
-    if (!picked) return
-    if (paths.includes(picked)) {
+    const picked = await invoke<unknown>(CMD.pickDirectories)
+    const folders = Array.isArray(picked)
+      ? picked.filter((path): path is string => typeof path === 'string' && path.length > 0)
+      : []
+    if (folders.length === 0) return
+    const known = new Set(paths)
+    const fresh: string[] = []
+    const dupes: string[] = []
+    for (const folder of folders) {
+      if (known.has(folder)) {
+        dupes.push(folder)
+        continue
+      }
+      known.add(folder)
+      fresh.push(folder)
+    }
+    if (fresh.length === 0) {
       setError('该文件夹已添加')
       return
     }
-    setError(null)
-    setPaths((list) => [...list, picked])
-    if (!name.trim()) setName(baseName(picked))
+    setError(dupes.length > 0 ? `已跳过已添加的文件夹：${dupes.map(baseName).join('、')}` : null)
+    setPaths((list) => [...list, ...fresh])
+    if (!name.trim()) setName(baseName(fresh[0]))
   }
 
   const removeFolder = (index: number): void => {
@@ -83,7 +97,7 @@ export function WorkspaceDialog({ initial, onClose, onSubmit }: Props): React.JS
           </div>
           {paths.length === 0 ? (
             <button className="folder-drop" onClick={() => void addFolder()}>
-              <span className="mono small"><Icon name="plus" size={14} /> 点击添加可读写文件夹</span>
+              <span className="mono small"><Icon name="plus" size={14} /> 点击添加可读写文件夹（可多选）</span>
             </button>
           ) : (
             <div className="source-list">

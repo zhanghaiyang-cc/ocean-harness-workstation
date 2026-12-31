@@ -122,7 +122,11 @@ try {
       globalThis.__pickQueue = [];
       Object.defineProperty(electron.dialog, 'showOpenDialog', {
         configurable: true, writable: true,
-        value: async () => ({ canceled: false, filePaths: [globalThis.__pickQueue?.shift() ?? '/tmp/oh-ws-x'] }),
+        value: async () => {
+          const next = globalThis.__pickQueue?.shift();
+          const paths = Array.isArray(next) ? next : [next ?? '/tmp/oh-ws-x'];
+          return { canceled: false, filePaths: paths };
+        },
       });
       electron.ipcMain.removeHandler('task:modelChoices');
       electron.ipcMain.handle('task:modelChoices', () => [{
@@ -193,6 +197,31 @@ try {
   })()`)
   check('再次创建 → 切到最新的工作区', s3.label === 'oh-ws-b',
     `触发按钮 "${s3.label}" 输入 "${s3.rawName}" 列表 ${JSON.stringify(s3.wsNames)}`)
+
+  // ---------- Scenario 3b: 多选文件夹一次添加多个，重复项被跳过
+  await setQueue([['/tmp/oh-ws-m1', '/tmp/oh-ws-m2', '/tmp/oh-ws-m1']])
+  const s3b = await evaluate(`(async () => { ${HELPERS}
+    q('.ws-trigger')?.click();
+    await sleep(250);
+    clickText('.ws-menu-row', '新建工作区');
+    await waitFor(() => q('.sheet'));
+    clickText('.folder-drop', '点击添加');
+    await waitFor(() => document.querySelectorAll('.sheet .source-row').length === 2);
+    const titles = [...document.querySelectorAll('.sheet .source-row .task-title')].map((n) => n.textContent?.trim());
+    const autoName = q('.sheet .field input')?.value ?? null;
+    setVal(q('.sheet .field input'), 'oh-ws-multi');
+    await sleep(150);
+    clickText('.sheet-actions button', '创建');
+    const closed = await waitFor(() => !q('.sheet'));
+    await sleep(400);
+    const saved = (await window.api.invoke('ws:list')).find((w) => w.name === 'oh-ws-multi') ?? null;
+    return { titles, autoName, closed: !!closed, paths: saved?.paths ?? null };
+  })()`)
+  check('多选文件夹 → 一次添加多个且去重', s3b.closed &&
+    JSON.stringify(s3b.titles) === JSON.stringify(['oh-ws-m1', 'oh-ws-m2']) &&
+    s3b.autoName === 'oh-ws-m1' &&
+    JSON.stringify(s3b.paths) === JSON.stringify(['/tmp/oh-ws-m1', '/tmp/oh-ws-m2']),
+    `行 ${JSON.stringify(s3b.titles)}，自动命名 "${s3b.autoName}"，落库 ${JSON.stringify(s3b.paths)}`)
 
   // ---------- Seed a model provider so task creation can resolve a route.
   await evaluate(`(async () => window.api.invoke('settings:update', { providers: [{ id: 'fake', displayName: 'Fake', api: 'openai-completions', baseURL: 'http://127.0.0.1:9/v1', apiKeyEnv: 'WORKSTATION_FAKE_API_KEY', models: ['fake-model'] }] }))()`)
