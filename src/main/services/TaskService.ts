@@ -379,6 +379,10 @@ export class TaskService {
     return null
   }
 
+  activeSessionDir(sessionId: string): string | null {
+    return this.bySession.has(sessionId) ? this.locateSessionLog(sessionId) : null
+  }
+
   getTimeline(taskId: string): TimelineEvent[] {
     return this.timelineFor(taskId).readAll<TimelineEvent>()
   }
@@ -519,7 +523,10 @@ export class TaskService {
 
   /** Child env for one task: provider credentials plus its permission mode. */
   private childEnv(record: TaskRecord, settings: AppSettings): Record<string, string> {
-    return { ...this.credentialEnv(settings), ...permissionEnv(record.task.permissionMode) }
+    return {
+      ...this.credentialEnv(settings), ...permissionEnv(record.task.permissionMode),
+      OH_CU_RELAY: settings.general?.computerControl ? this.deps.relayBaseUrl?.() ?? '' : '',
+    }
   }
 
   /**

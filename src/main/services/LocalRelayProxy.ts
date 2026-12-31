@@ -8,6 +8,7 @@
  * through BackendClient (device signature + 401 refresh/retry) before piping
  * the response — including SSE — back without buffering.
  */
+import { CU_HEADER, computerOptions, limitComputerImages, type RequestTiming } from './ComputerPerformance.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { isSessionInvalidMessage, type BackendClient } from './BackendClient.ts'
@@ -16,6 +17,7 @@ export interface LocalRelayProxyDeps {
   client: BackendClient
   /** Backend root URL (no /v1 suffix). */
   getBaseUrl: () => string
+  onTiming?: (session: string, timing: RequestTiming) => void
   onAuthExpired?: () => void
 }
 
@@ -63,6 +65,7 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 const SKIPPED_REQUEST_HEADERS = new Set([
+  CU_HEADER,
   'host',
   'authorization',
   'x-api-key',
@@ -153,6 +156,9 @@ export class LocalRelayProxy {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const receivedAt = Date.now()
+    let timing: RequestTiming | undefined
+    let session = ''
     try {
       const rawUrl = req.url || '/'
       const rawPath = rawUrl.split('?')[0]
@@ -165,7 +171,19 @@ export class LocalRelayProxy {
         return
       }
       const method = (req.method || 'GET').toUpperCase()
-      const body = await readBody(req)
+      let body = await readBody(req)
+      const route = /^([a-zA-Z0-9_-]{1,128}):([0-9]+):([0-9]+):([cut]{0,512})$/.exec(headerValue(req.headers[CU_HEADER]))
+      if (route && method === 'POST') {
+        const [, id, turn, step, mask] = route
+        session = id
+        const originalBytes = body.length
+        const result = limitComputerImages(body, mask, computerOptions().keep)
+        body = result.body
+        timing = {
+          turn: Number(turn), step: Number(step), receivedAt, forwardedAt: Date.now(),
+          originalBytes, requestBytes: body.length, imageCount: mask.length - result.removed, removedImages: result.removed,
+        }
+      }
       const headers: Record<string, string> = {}
       for (const [name, value] of Object.entries(req.headers)) {
         if (value === undefined) continue
@@ -190,6 +208,10 @@ export class LocalRelayProxy {
         },
       )
 
+      if (timing) {
+        timing.headersAt = Date.now()
+        timing.status = response.status
+      }
       if (!response.ok) {
         const text = await response.text().catch(() => '')
         // A bare 401 can be a signature/timestamp rejection; only token-level
@@ -220,6 +242,7 @@ export class LocalRelayProxy {
           const { done, value } = await reader.read()
           if (done) break
           if (!value || value.byteLength === 0) continue
+          if (timing) timing.firstByteAt ??= Date.now()
           const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
           if (!res.write(chunk)) {
             await new Promise<void>((resolve) => res.once('drain', () => resolve()))
@@ -240,6 +263,10 @@ export class LocalRelayProxy {
         return
       }
       sendJson(res, typeof status === 'number' && status >= 400 ? status : 502, { detail: message })
+    } finally {
+      if (timing) {
+        try { this.deps.onTiming?.(session, timing) } catch { /* best effort */ }
+      }
     }
   }
 }

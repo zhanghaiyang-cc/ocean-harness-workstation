@@ -1,12 +1,15 @@
 /**
- * The 17 agent-facing computer-use tools, served over their own MCP bridge
+ * The agent-facing computer-use tools, served over their own MCP bridge
  * (server name `computer`, tool names `mcp__computer__*`).
  *
  * Every tool validates its arguments here, converts model coordinates to native
  * window-local points, triggers the on-screen pointer marker BEFORE dispatch,
  * calls the per-task helper, and maps native error codes to next-step guidance.
  */
-import type { PaneBridge, ToolDefinition, ToolResult } from './PaneBridge.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { computerOptions } from './ComputerPerformance.ts'
+import { checkWindowFocus, compareFrames, focusedInput, panelCandidates, windowsOf, type AppWindow } from './ComputerObservation.ts'
+import type { PaneBridge, ToolDefinition, ToolResult, ToolContext, ToolHandler } from './PaneBridge.ts'
 import {
   ComputerError,
   elementCenter,
@@ -22,6 +25,8 @@ import type { CursorOverlay } from './CursorOverlay.ts'
 export interface ComputerToolsDeps {
   service: ComputerService
   overlay: CursorOverlay
+  options?: ReturnType<typeof computerOptions>
+  decode?: (raw: Buffer) => Electron.NativeImage
 }
 
 /** Native defaults the Host is expected to supply (protocol requires them). */
@@ -212,12 +217,38 @@ function describeElement(meta: SnapshotMeta | null): string {
 export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDeps): void {
   const { service } = deps
   const overlay = deps.overlay
+  const options = deps.options ?? computerOptions()
+  // Keep multi-call operations atomic with respect to other calls on this bridge.
+  const active = new Map<string, { obs: TaskObservation; deadline: number }>()
+  // Share a single deadline across the whole operation, including follow-up
+  // observations. Leave room for serialization before MCP's 60 s timeout.
+  function call(ctx: ToolContext, method: string, params: Record<string, unknown>, timeout = 35000) {
+    const op = active.get(ctx.taskId)!
+    current(ctx, op.obs)
+    const remaining = Math.floor(op.deadline - performance.now())
+    if (remaining < 250) throw new ComputerError('NATIVE_TIMEOUT', '操作超时，未派发下一步')
+    return service.call(ctx.taskId, method, params, Math.min(timeout, remaining))
+  }
+
+  function register(definition: ToolDefinition, handler: ToolHandler) {
+    bridge.register(definition, async (args, ctx) => {
+      if (active.has(ctx.taskId)) return fail(new ComputerError('NATIVE_BUSY', '操作尚未完成'))
+      active.set(ctx.taskId, { obs: service.observation(ctx.taskId), deadline: performance.now() + 55000 })
+      try {
+        return await handler(args, ctx)
+      } catch (error) {
+        return fail(error)
+      } finally {
+        active.delete(ctx.taskId)
+      }
+    })
+  }
 
   // 1 ---------------------------------------------------------------------
   const capabilities: ToolDefinition = {
     name: 'capabilities',
     description:
-      '查看电脑控制能力与系统权限状态：辅助功能 / 屏幕录制是否已授权、是否锁屏、需要授权的应用（DSH Computer Use）。操作前先调用它确认权限。',
+      '查看电脑控制能力与系统权限状态：辅助功能 / 屏幕录制是否已授权、是否锁屏、需要授权的应用（DSH Computer Use）。手动准备时调用，组合打开应用时已检查权限。',
     inputSchema: { type: 'object', properties: {} },
   }
 
@@ -299,7 +330,8 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       '截取指定窗口的屏幕图像（PNG，回传像素尺寸可能被缩小）。拿到图像后再用像素坐标 click / drag / scroll；绝对像素坐标必须基于最近一次截图。',
     inputSchema: {
       type: 'object',
-      properties: { appHandle: { type: 'string' }, windowId: { type: 'integer' } },
+      properties: { appHandle: { type: 'string' }, windowId: { type: 'integer' },
+        includePanels: { type: 'boolean', description: '同时检查同应用浮窗，默认开启。图2使用独立 windowId 和坐标。' } },
       required: ['appHandle', 'windowId'],
     },
   }
@@ -473,13 +505,21 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
   // -----------------------------------------------------------------------
   // Handlers
   // -----------------------------------------------------------------------
+  if (options.observe) {
+    for (const tool of [click, scroll, drag, pressKey, typeText, pasteText]) {
+      asRecord(tool.inputSchema.properties).observeAfter = { type: 'boolean', description: '默认返回操作后截图，需要单独观察时传 false。' }
+    }
+  }
+  for (const tool of [pressKey, typeText, pasteText]) {
+    asRecord(tool.inputSchema.properties).windowId = { type: 'integer', description: '仅校验焦点窗口，不会切换焦点。' }
+  }
 
-  bridge.register(capabilities, async (_args, ctx) => {
+  const capabilitiesHandler: ToolHandler = async (_args, ctx) => {
     try {
-      const caps = asRecord(await service.call(ctx.taskId, 'getCapabilities', {}))
+      const caps = asRecord(await call(ctx, 'getCapabilities', {}, 3000))
       let status: Record<string, unknown> = {}
       try {
-        status = asRecord(await service.call(ctx.taskId, 'permissionStatus', {}))
+        status = asRecord(await call(ctx, 'permissionStatus', {}, 3000))
       } catch { /* permissionStatus is best-effort */ }
       const permissions = asRecord(caps.permissions)
       const out = {
@@ -506,11 +546,12 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     } catch (error) {
       return fail(error)
     }
-  })
+  }
+  register(capabilities, capabilitiesHandler)
 
-  bridge.register(listApps, async (_args, ctx) => {
+  register(listApps, async (_args, ctx) => {
     try {
-      const result = await service.call(ctx.taskId, 'listApps', {})
+      const result = await call(ctx, 'listApps', {})
       const apps = (Array.isArray(result) ? result : []).map((raw) => {
         const row = asRecord(raw)
         return { pid: row.pid, name: row.name, bundleId: row.bundleId }
@@ -521,11 +562,11 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(findApps, async (args, ctx) => {
+  register(findApps, async (args, ctx) => {
     try {
       const query = requireString(args, 'query').trim()
       if (!query) throw bad('query 不能为空')
-      const result = await service.call(ctx.taskId, 'findApps', { query, maxAppMatches: MAX_APP_MATCHES })
+      const result = await call(ctx, 'findApps', { query, maxAppMatches: MAX_APP_MATCHES })
       const apps = (Array.isArray(result) ? result : []).map((raw) => {
         const row = asRecord(raw)
         return { id: row.id, displayName: row.displayName, path: row.path, isRunning: row.isRunning, pid: row.pid }
@@ -536,15 +577,16 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(getApp, async (args, ctx) => {
+  const getAppHandler: ToolHandler = async (args, ctx) => {
     try {
       const selector = requireString(args, 'selector').trim()
       if (!selector) throw bad('selector 不能为空')
-      const obs = service.observation(ctx.taskId)
-      let result = asRecord(await service.call(ctx.taskId, 'getApp', { selector }, 45000))
+      const obs = active.get(ctx.taskId)!.obs
+      let result = asRecord(await call(ctx, 'getApp', { selector }, 45000))
       if (result.running !== true) {
-        // Stop the app is installed: launch it in the background without activating.
-        result = asRecord(await service.call(ctx.taskId, 'launchApp', { appHandle: result.appHandle }, 45000))
+        current(ctx, obs)
+        // The app is installed but stopped. Launch without activating.
+        result = asRecord(await call(ctx, 'launchApp', { appHandle: result.appHandle }, 45000))
       }
       const appHandle = requireString(result, 'appHandle')
       const info = {
@@ -560,32 +602,34 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     } catch (error) {
       return fail(error)
     }
-  })
+  }
+  register(getApp, getAppHandler)
 
-  bridge.register(activateApp, async (args, ctx) => {
+  const activateAppHandler: ToolHandler = async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
-      const result = asRecord(await service.call(ctx.taskId, 'activate', { appHandle }))
-      const name = service.observation(ctx.taskId).apps.get(appHandle)?.name ?? appHandle.slice(0, 8)
+      const result = asRecord(await call(ctx, 'activate', { appHandle }))
+      const name = active.get(ctx.taskId)!.obs.apps.get(appHandle)?.name ?? appHandle.slice(0, 8)
       ctx.audit('activate_app', name)
       return ok({ dispatched: result.dispatched === true, foregroundChanged: result.foregroundChanged ?? null })
     } catch (error) {
       return fail(error)
     }
-  })
+  }
+  register(activateApp, activateAppHandler)
 
-  bridge.register(listWindows, async (args, ctx) => {
+  register(listWindows, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
-      const result = await service.call(ctx.taskId, 'listWindows', { appHandle })
-      service.observation(ctx.taskId).rememberWindows(result)
+      const result = await call(ctx, 'listWindows', { appHandle })
+      active.get(ctx.taskId)!.obs.rememberWindows(result)
       return ok(cleanWindows(result))
     } catch (error) {
       return fail(error)
     }
   })
 
-  bridge.register(getState, async (args, ctx) => {
+  register(getState, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const params: Record<string, unknown> = {
@@ -597,8 +641,8 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       if (windowId !== undefined) params.windowId = windowId
       if (args.includeMenus === true) params.includeMenus = true
       if (args.details === true) params.details = true
-      const result = asRecord(await service.call(ctx.taskId, 'getState', params, GET_STATE_TIMEOUT_MS))
-      const obs = service.observation(ctx.taskId)
+      const result = asRecord(await call(ctx, 'getState', params, GET_STATE_TIMEOUT_MS))
+      const obs = active.get(ctx.taskId)!.obs
       const snapshotId = requireString(result, 'snapshotId')
       const elements = new Map<string, { bounds: number[] | null; role: string; title: string | null }>()
       if (Array.isArray(result.elements)) {
@@ -634,16 +678,17 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(screenshot, async (args, ctx) => {
+  const capture: ToolHandler = async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const windowId = requireInt(args, 'windowId', 1, 4294967295)
-      const result = asRecord(await service.call(ctx.taskId, 'screenshot', { appHandle, windowId }, 15000))
+      const obs = active.get(ctx.taskId)!.obs
+      current(ctx, obs)
+      const result = asRecord(await call(ctx, 'screenshot', { appHandle, windowId }, 6000))
       if (result.windowId !== windowId) throw new ComputerError('NATIVE_PROTOCOL', '截图不属于请求的窗口')
       if (typeof result.data !== 'string' || result.data.length === 0) throw new ComputerError('NATIVE_ERROR', '截图数据为空')
       const raw: Buffer = Buffer.from(result.data, 'base64')
-      const { nativeImage } = await import('electron')
-      let image = nativeImage.createFromBuffer(raw)
+      let image = deps.decode ? deps.decode(raw) : (await import('electron')).nativeImage.createFromBuffer(raw)
       if (image.isEmpty()) throw new ComputerError('NATIVE_ERROR', '截图解码失败')
       let size = image.getSize()
       let png: Buffer = raw
@@ -665,8 +710,17 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
         width: Number(bounds.width) || size.width,
         height: Number(bounds.height) || size.height,
       }
-      service.observation(ctx.taskId).recordScreenshot(windowId, frameBounds, { width: size.width, height: size.height })
+      current(ctx, obs)
+      obs.recordScreenshot(windowId, frameBounds, { width: size.width, height: size.height })
+      const key = appHandle + ':' + windowId
+      const thumb = image.resize({ width: 64, height: 64 }).toBitmap()
+      const point = typeof args.localX === 'number' && typeof args.localY === 'number'
+        ? { x: args.localX / frameBounds.width, y: args.localY / frameBounds.height } : undefined
+      const screenChanged = compareFrames(obs.previews.get(key), thumb, point)
+      if (obs.previews.size >= 12 && !obs.previews.has(key)) obs.previews.delete(obs.previews.keys().next().value!)
+      obs.previews.set(key, thumb)
       const meta = {
+        screenChanged,
         windowId,
         pixelWidth: size.width,
         pixelHeight: size.height,
@@ -685,9 +739,203 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     } catch (error) {
       return fail(error)
     }
-  })
+  }
 
-  bridge.register(invoke, async (args, ctx) => {
+  const unpack = (result: ToolResult) => {
+    const first = result.content[0]
+    if (first?.type !== 'text' || result.isError)
+      throw new Error(first?.type === 'text' ? first.text : '未收到窗口信息')
+    return asRecord(JSON.parse(first.text))
+  }
+
+  const list = async (ctx: ToolContext, appHandle: string) =>
+    windowsOf(await call(ctx, 'listWindows', { appHandle }, 2000))
+
+  function current(ctx: ToolContext, obs: TaskObservation) {
+    if (active.get(ctx.taskId)?.obs !== obs || !service.isCurrent(ctx.taskId, obs))
+      throw new ComputerError('NATIVE_CLOSED', '任务已结束')
+  }
+
+  async function observeWindow(
+    ctx: ToolContext,
+    appHandle: string,
+    windowId: number,
+    before?: AppWindow[],
+    point?: { x: number; y: number },
+    panels = true,
+    waitForPanel = false,
+  ): Promise<ToolResult> {
+    const obs = active.get(ctx.taskId)!.obs
+    const primary = await capture({ appHandle, windowId, localX: point?.x, localY: point?.y }, ctx)
+    if (primary.isError) return primary
+    obs.inputWindows.set(appHandle, windowId)
+    if (!options.panels || !panels) return primary
+    const meta = unpack(primary)
+    meta.scope = 'window'
+    try {
+      current(ctx, obs)
+      // Query *after* the main capture so asynchronous suggestions have time to appear.
+      let windows = await list(ctx, appHandle)
+      let candidates = panelCandidates(windows, windowId, before)
+      if (!candidates.length && waitForPanel) {
+        await delay(120)
+        current(ctx, obs)
+        windows = await list(ctx, appHandle)
+        candidates = panelCandidates(windows, windowId, before)
+      }
+      if (before && !candidates.length) {
+        const added = windows.filter(
+          (w) => w.windowId !== windowId && !before.some((old) => old.windowId === w.windowId),
+        )
+        if (added.length) meta.newWindowIds = added.slice(0, 6).map((w) => w.windowId)
+      }
+      if (candidates.length === 1) {
+        current(ctx, obs)
+        const panelId = candidates[0].windowId
+        const panel = await capture({ appHandle, windowId: panelId }, ctx)
+        if (!panel.isError) {
+          const second = unpack(panel)
+          return {
+            content: [
+              text(
+                JSON.stringify({
+                  ...meta,
+                  scope: 'window+panel',
+                  panel: second,
+                  screenChanged: meta.screenChanged !== false || second.screenChanged !== false,
+                  note: '图1为主窗口，图2为同应用浮窗。操作浮窗请用 panel.windowId 和图2内的像素坐标。',
+                }),
+              ),
+              ...primary.content.slice(1),
+              ...panel.content.slice(1),
+            ],
+          }
+        }
+        meta.panelError = '浮窗已关闭或无法截取，先重新观察。'
+      }
+      if (candidates.length) meta.panelCandidates = candidates.slice(0, 6)
+    } catch {
+      meta.panelError = '未能检查浮窗。'
+    }
+    meta.note = '仅主窗口。未显示下拉层不代表搜索无结果。必要时检查窗口列表，勿盲按回车。'
+    return { content: [text(JSON.stringify(meta)), ...primary.content.slice(1)] }
+  }
+
+  register(screenshot, (args, ctx) =>
+    observeWindow(
+      ctx,
+      requireString(args, 'appHandle'),
+      requireInt(args, 'windowId', 1, 4294967295),
+      undefined,
+      undefined,
+      args.includePanels !== false,
+    ),
+  )
+
+  async function focus(ctx: ToolContext, appHandle: string, windowId?: number) {
+    return asRecord(
+      await call(
+        ctx,
+        'getState',
+        {
+          appHandle,
+          ...(windowId ? { windowId } : {}),
+          maxElements: windowId ? GET_STATE_MAX_ELEMENTS : 1,
+          maxDepth: windowId ? GET_STATE_MAX_DEPTH : 1,
+        },
+        windowId ? 4000 : 2000,
+      ),
+    )
+  }
+
+  // Once input has been sent, an observation failure must never turn into a retryable action failure.
+  async function after(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+    result: Record<string, unknown>,
+    windowId?: number,
+    before?: AppWindow[],
+    point?: { x: number; y: number },
+    waitMs = 90,
+  ): Promise<ToolResult> {
+    const status = { dispatched: result.dispatched === true }
+    if (!status.dispatched || !options.observe || args.observeAfter === false) return ok(status)
+    const appHandle = requireString(args, 'appHandle')
+    const obs = active.get(ctx.taskId)!.obs
+    try {
+      await delay(waitMs)
+      current(ctx, obs)
+      let id = windowId
+      // Clicking a suggestion can close its own window. Follow a verified focus
+      // change in the same application; never guess a different app's window.
+      if (id === undefined || before) {
+        const state = await focus(ctx, appHandle).catch(() => undefined)
+        if (state) {
+          const windows = windowsOf(state.windows)
+          const focused = windows.find((w) => w.windowId === state.focusedWindowId)
+          const target = windows.find((w) => w.windowId === id)
+          const isPanel =
+            target &&
+            panelCandidates(windows, target.windowId, before).some((w) => w.windowId === focused?.windowId)
+          if (
+            focused &&
+            (!target ||
+              (target.isOnScreen === false && focused.isOnScreen) ||
+              (!isPanel && focused.isOnScreen && !before?.some((w) => w.windowId === focused.windowId)))
+          ) {
+            id = focused.windowId
+          }
+        }
+      }
+      if (id === undefined) throw bad('无焦点窗口')
+      current(ctx, obs)
+      const shot = await observeWindow(ctx, appHandle, id, before, point, true, waitMs >= 200)
+      if (!shot.isError)
+        return { content: [text(JSON.stringify({ ...status, ...unpack(shot) })), ...shot.content.slice(1)] }
+    } catch {
+      /* already dispatched */
+    }
+    return ok({ ...status, observationFailed: true, note: '动作已派发，仅重新观察，不要重放动作。' })
+  }
+
+  if (options.combine)
+    register(
+      {
+        ...getApp,
+        name: 'open_app',
+        description:
+          '首选。检查权限，按名称、Bundle ID 或路径打开并激活应用，返回 appHandle 和焦点窗口截图。窗口不明确时返回候选。',
+      },
+      async (args, ctx) => {
+        const obs = active.get(ctx.taskId)!.obs
+        const caps = unpack(await capabilitiesHandler({}, ctx))
+        const perms = asRecord(caps.permissions)
+        if (!perms.accessibility || !perms.screenRecording)
+          throw new ComputerError('PERMISSION_DENIED', '需要辅助功能与屏幕录制权限')
+        if (caps.sessionLocked) throw new ComputerError('SESSION_LOCKED', '屏幕已锁定')
+        current(ctx, obs)
+        const info = unpack(await getAppHandler(args, ctx))
+        const appHandle = requireString(info, 'appHandle')
+        current(ctx, obs)
+        const activation = await activateAppHandler({ appHandle }, ctx)
+        if (activation.isError || !unpack(activation).dispatched) return activation
+        try {
+          await delay(100)
+          current(ctx, obs)
+          const state = await focus(ctx, appHandle)
+          const windows = windowsOf(state.windows)
+          const id = windows.find((w) => w.windowId === state.focusedWindowId)?.windowId
+          if (!id) return ok({ ...info, windows: cleanWindows(state.windows), note: '窗口未确定，请选择并截图。' })
+          current(ctx, obs)
+          const shot = await observeWindow(ctx, appHandle, id)
+          return { content: [text(JSON.stringify({ ...info, ...unpack(shot) })), ...shot.content.slice(1)] }
+        } catch {
+          return ok({ ...info, observationFailed: true, note: '应用已打开。调用 list_windows 确认窗口后观察。' })
+        }
+      },
+    )
+
+  register(invoke, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const snapshotId = requireString(args, 'snapshotId')
@@ -696,8 +944,8 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       const params: Record<string, unknown> = { appHandle, snapshotId, elementId }
       const windowId = optionalInt(args, 'windowId', 1, 4294967295)
       if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'invoke', params))
-      const meta = snapshotElement(service.observation(ctx.taskId), snapshotId, elementId)
+      const result = asRecord(await call(ctx, 'invoke', params))
+      const meta = snapshotElement(active.get(ctx.taskId)!.obs, snapshotId, elementId)
       ctx.audit('invoke', describeElement(meta) || elementId)
       return ok({ dispatched: result.dispatched === true })
     } catch (error) {
@@ -705,7 +953,7 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(performAction, async (args, ctx) => {
+  register(performAction, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const snapshotId = requireString(args, 'snapshotId')
@@ -716,8 +964,8 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       if (args.argument !== undefined) params.argument = args.argument
       const windowId = optionalInt(args, 'windowId', 1, 4294967295)
       if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'performAction', params))
-      const meta = snapshotElement(service.observation(ctx.taskId), snapshotId, elementId)
+      const result = asRecord(await call(ctx, 'performAction', params))
+      const meta = snapshotElement(active.get(ctx.taskId)!.obs, snapshotId, elementId)
       ctx.audit('perform_action', `${action}${meta ? ` · ${describeElement(meta)}` : ''}`)
       return ok({ dispatched: result.dispatched === true })
     } catch (error) {
@@ -725,7 +973,7 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(setValue, async (args, ctx) => {
+  register(setValue, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const snapshotId = requireString(args, 'snapshotId')
@@ -735,8 +983,8 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       const params: Record<string, unknown> = { appHandle, snapshotId, elementId, value: args.value }
       const windowId = optionalInt(args, 'windowId', 1, 4294967295)
       if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'setValue', params))
-      const meta = snapshotElement(service.observation(ctx.taskId), snapshotId, elementId)
+      const result = asRecord(await call(ctx, 'setValue', params))
+      const meta = snapshotElement(active.get(ctx.taskId)!.obs, snapshotId, elementId)
       ctx.audit('set_value', describeElement(meta) || elementId)
       return ok({ dispatched: result.dispatched === true })
     } catch (error) {
@@ -744,7 +992,7 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
     }
   })
 
-  bridge.register(click, async (args, ctx) => {
+  const clickHandler: ToolHandler = async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const mouseButton = requireEnum(args, 'mouseButton', MOUSE_BUTTONS, 'left')
@@ -756,7 +1004,7 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       const hasElement = elementIdRaw !== undefined && elementIdRaw !== null && String(elementIdRaw) !== ''
       const hasCoords = args.x !== undefined || args.y !== undefined
       if (hasElement && hasCoords) throw bad('elementId 与 x/y 不能同时提供')
-      const obs = service.observation(ctx.taskId)
+      const obs = active.get(ctx.taskId)!.obs
       const params: Record<string, unknown> = { appHandle, mouseButton, clickCount }
       if (modifiers !== undefined) params.modifiers = modifiers
       if (holdMs !== undefined) params.holdMs = holdMs
@@ -785,23 +1033,30 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
         marker = toGlobalPoint(frame, local)
         summary = `坐标 (${Math.round(marker.x)}, ${Math.round(marker.y)})`
       }
+      const before = options.panels && options.observe && args.observeAfter !== false
+        ? await list(ctx, appHandle).catch(() => undefined) : undefined
+      current(ctx, obs)
       if (marker) overlay.mark({ kind: 'click', x: marker.x, y: marker.y, button: mouseButton, clickCount })
-      const result = asRecord(await service.call(ctx.taskId, 'click', params))
+      const result = asRecord(await call(ctx, 'click', params))
       ctx.audit('click', summary)
-      return ok({ dispatched: result.dispatched === true })
+      const id = typeof params.windowId === 'number' ? params.windowId
+        : obs.snapshot(String(params.snapshotId))?.windowId ?? undefined
+      if (result.dispatched && id) obs.inputWindows.set(appHandle, id)
+      return after(ctx, args, result, id, before)
     } catch (error) {
       return fail(error)
     }
-  })
+  }
+  register(click, clickHandler)
 
-  bridge.register(drag, async (args, ctx) => {
+  register(drag, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const windowId = requireInt(args, 'windowId', 1, 4294967295)
       const mouseButton = requireEnum(args, 'mouseButton', MOUSE_BUTTONS, 'left')
       const modifiers = optionalModifiers(args)
       const relative = args.relative === true
-      const obs = service.observation(ctx.taskId)
+      const obs = active.get(ctx.taskId)!.obs
       const frame = frameFor(obs, windowId)
       const from = toLocalPoint(frame, { x: requireNumber(args, 'fromX'), y: requireNumber(args, 'fromY'), relative })
       const to = toLocalPoint(frame, { x: requireNumber(args, 'toX'), y: requireNumber(args, 'toY'), relative })
@@ -822,22 +1077,22 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       const globalFrom = toGlobalPoint(frame, from)
       const globalTo = toGlobalPoint(frame, to)
       overlay.mark({ kind: 'drag', points: [globalFrom, globalTo] })
-      const result = asRecord(await service.call(ctx.taskId, 'drag', params))
+      const result = asRecord(await call(ctx, 'drag', params))
       ctx.audit('drag', `(${Math.round(globalFrom.x)}, ${Math.round(globalFrom.y)}) → (${Math.round(globalTo.x)}, ${Math.round(globalTo.y)})`)
-      return ok({ dispatched: result.dispatched === true })
+      return after(ctx, args, result, windowId)
     } catch (error) {
       return fail(error)
     }
   })
 
-  bridge.register(scroll, async (args, ctx) => {
+  register(scroll, async (args, ctx) => {
     try {
       const appHandle = requireString(args, 'appHandle')
       const windowId = requireInt(args, 'windowId', 1, 4294967295)
       const dx = requireInt(args, 'deltaLinesX', -10, 10)
       const dy = requireInt(args, 'deltaLinesY', -10, 10)
       if (dx === 0 && dy === 0) throw bad('deltaLinesX 与 deltaLinesY 不能同时为 0')
-      const obs = service.observation(ctx.taskId)
+      const obs = active.get(ctx.taskId)!.obs
       const frame = frameFor(obs, windowId)
       const local = toLocalPoint(frame, { x: requireNumber(args, 'x'), y: requireNumber(args, 'y'), relative: args.relative === true })
       const params: Record<string, unknown> = {
@@ -853,69 +1108,140 @@ export function registerComputerTools(bridge: PaneBridge, deps: ComputerToolsDep
       const global = toGlobalPoint(frame, local)
       const direction = dy > 0 ? 'up' : dy < 0 ? 'down' : dx > 0 ? 'left' : 'right'
       overlay.mark({ kind: 'scroll', x: global.x, y: global.y, direction })
-      const result = asRecord(await service.call(ctx.taskId, 'scroll', params))
+      const result = asRecord(await call(ctx, 'scroll', params))
       ctx.audit('scroll', `${direction} ${dx !== 0 ? `x${dx}` : ''}${dy !== 0 ? `y${dy}` : ''}`.trim())
-      return ok({ dispatched: result.dispatched === true })
+      return after(ctx, args, result, windowId, undefined, local)
     } catch (error) {
       return fail(error)
     }
   })
 
-  bridge.register(typeText, async (args, ctx) => {
-    try {
-      const appHandle = requireString(args, 'appHandle')
-      const value = args.text
-      if (typeof value !== 'string') throw bad('参数 text 必须是字符串')
-      const params: Record<string, unknown> = { appHandle, text: value }
-      const windowId = optionalInt(args, 'windowId', 1, 4294967295)
-      if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'typeText', params, 45000))
-      ctx.audit('type_text', `${value.length} 字`)
-      return ok({ dispatched: result.dispatched === true })
-    } catch (error) {
-      return fail(error)
-    }
+  async function keyboard(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+    method: 'typeText' | 'pressKey' | 'paste',
+    params: Record<string, unknown>,
+    audit: string,
+    summary: string,
+    timeout: number,
+  ) {
+    const appHandle = requireString(args, 'appHandle')
+    const obs = active.get(ctx.taskId)!.obs
+    const expected = optionalInt(args, 'windowId', 1, 4294967295) ?? obs.inputWindows.get(appHandle)
+    const state = await focus(ctx, appHandle)
+    const id = checkWindowFocus(state, expected)
+    current(ctx, obs)
+    // Native keyboard operations follow application focus and reject a windowId.
+    const result = asRecord(await call(ctx, method, { appHandle, ...params }, timeout))
+    ctx.audit(audit, summary)
+    return after(ctx, args, result, id, windowsOf(state.windows), undefined, method === 'pressKey' ? 110 : 220)
+  }
+
+  register(typeText, async (args, ctx) => {
+    const value = requireString(args, 'text')
+    return keyboard(ctx, args, 'typeText', { text: value }, 'type_text', value.length + ' 字', 30000)
   })
 
-  bridge.register(pressKey, async (args, ctx) => {
-    try {
-      const appHandle = requireString(args, 'appHandle')
-      const key = requireString(args, 'key')
-      const params: Record<string, unknown> = { appHandle, key }
-      const modifiers = optionalModifiers(args)
-      if (modifiers !== undefined) params.modifiers = modifiers
-      const windowId = optionalInt(args, 'windowId', 1, 4294967295)
-      if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'pressKey', params))
-      ctx.audit('press_key', `${modifiers?.length ? `${modifiers.join('+')}+` : ''}${key}`)
-      return ok({ dispatched: result.dispatched === true })
-    } catch (error) {
-      return fail(error)
-    }
+  register(pressKey, async (args, ctx) => {
+    const key = requireString(args, 'key')
+    const modifiers = optionalModifiers(args)
+    return keyboard(
+      ctx,
+      args,
+      'pressKey',
+      { key, modifiers },
+      'press_key',
+      [...(modifiers ?? []), key].join('+'),
+      10000,
+    )
   })
 
-  bridge.register(pasteText, async (args, ctx) => {
-    try {
-      const appHandle = requireString(args, 'appHandle')
-      const value = args.text
-      if (typeof value !== 'string') throw bad('参数 text 必须是字符串')
-      const format = requireEnum(args, 'format', ['text', 'html'] as const, 'text')
-      const params: Record<string, unknown> = {
-        appHandle,
+  register(pasteText, async (args, ctx) => {
+    const value = requireString(args, 'text')
+    return keyboard(
+      ctx,
+      args,
+      'paste',
+      {
         text: value,
-        format,
+        format: requireEnum(args, 'format', ['text', 'html'] as const, 'text'),
         maxClipboardBytes: PASTE_MAX_CLIPBOARD_BYTES,
         pasteReadTimeoutMs: PASTE_READ_TIMEOUT_MS,
         maxElements: GET_STATE_MAX_ELEMENTS,
         maxDepth: GET_STATE_MAX_DEPTH,
-      }
-      const windowId = optionalInt(args, 'windowId', 1, 4294967295)
-      if (windowId !== undefined) params.windowId = windowId
-      const result = asRecord(await service.call(ctx.taskId, 'paste', params, 30000))
-      ctx.audit('paste_text', `${value.length} 字`)
-      return ok({ dispatched: result.dispatched === true })
-    } catch (error) {
-      return fail(error)
-    }
+      },
+      'paste_text',
+      value.length + ' 字',
+      24000,
+    )
   })
+
+  if (options.combine)
+    register(
+      {
+        name: 'click_and_type',
+        description:
+          '点击最近截图中明确的普通输入框，验证可编辑控件焦点，输入单行文本并观察。无法验证时仅点击，不输入。不用于密码或发送。',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appHandle: { type: 'string' },
+            windowId: { type: 'integer' },
+            x: { type: 'number' },
+            y: { type: 'number' },
+            text: { type: 'string' },
+          },
+          required: ['appHandle', 'windowId', 'x', 'y', 'text'],
+        },
+      },
+      async (args, ctx) => {
+        const appHandle = requireString(args, 'appHandle')
+        const windowId = requireInt(args, 'windowId', 1, 4294967295)
+        const value = requireString(args, 'text')
+        if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(value)) throw bad('仅允许普通单行文字')
+        const obs = active.get(ctx.taskId)!.obs
+        const frame = frameFor(obs, windowId)
+        const x = requireNumber(args, 'x')
+        const y = requireNumber(args, 'y')
+        const point = toGlobalPoint(frame, toLocalPoint(frame, { x, y }))
+        const clicked = await clickHandler({ appHandle, windowId, x, y, observeAfter: false }, ctx)
+        if (clicked.isError || !unpack(clicked).dispatched) return clicked
+        let state: Record<string, unknown>
+        try {
+          await delay(70)
+          current(ctx, obs)
+          state = await focus(ctx, appHandle, windowId)
+          current(ctx, obs)
+          if (!focusedInput(state, windowId, point)) throw bad('输入框焦点不明确')
+        } catch {
+          if (!service.isCurrent(ctx.taskId, obs)) return ok({ dispatched: true, typed: false })
+          const shot = await after(ctx, args, { dispatched: true }, windowId)
+          return {
+            content: [
+              text(
+                JSON.stringify({
+                  ...unpack(shot),
+                  typed: false,
+                  note: '已点击，无法验证输入框。先核对焦点，再单独输入。',
+                }),
+              ),
+              ...shot.content.slice(1),
+            ],
+          }
+        }
+        try {
+          const result = asRecord(await call(ctx, 'typeText', { appHandle, text: value }, 16000))
+          ctx.audit('type_text', value.length + ' 字')
+          const shot = await after(ctx, args, result, windowId, windowsOf(state.windows), undefined, 220)
+          return {
+            content: [
+              text(JSON.stringify({ ...unpack(shot), typed: result.dispatched === true })),
+              ...shot.content.slice(1),
+            ],
+          }
+        } catch {
+          return ok({ dispatched: true, typed: null, note: '点击已执行，输入结果未知。先核对内容，不要重放。' })
+        }
+      },
+    )
 }

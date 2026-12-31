@@ -12,6 +12,7 @@ import { parseDeviceRequest } from '../shared/devicePresets.ts'
 import { foldersOf } from '../shared/types.ts'
 import { ApprovalService } from './services/ApprovalService.ts'
 import { AuthService, BACKEND_KEY_ENV } from './services/AuthService.ts'
+import { recordRequest } from './services/ComputerPerformance.ts'
 import { LocalRelayProxy } from './services/LocalRelayProxy.ts'
 import { ToolMarket } from './services/ToolMarket.ts'
 import { SkillPackages } from './services/SkillPackages.ts'
@@ -105,6 +106,7 @@ export function createRuntime(getWindow: () => BrowserWindow | null): Runtime {
   // re-signs every /v1 request through the device key.
   const relay = new LocalRelayProxy({
     client: auth.backendClient,
+    onTiming: (id, timing) => recordRequest(tasks.activeSessionDir(id), timing),
     getBaseUrl: () => auth.backendRoot(),
     onAuthExpired: () => auth.handleAuthExpired(),
   })

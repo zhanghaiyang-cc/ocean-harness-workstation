@@ -1,6 +1,6 @@
 {
   "name": "ocean-harness-workstation",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "description": "Ocean Harness：本地 AI 开发工作台",
   "main": "out/main/bootstrap.js",
   "scripts": {
@@ -13,6 +13,8 @@
     "dist:mac": "electron-vite build && electron-builder --mac",
     "verify:app": "electron-vite build && WORKSTATION_SELFTEST=1 electron .",
     "test": "node --test tests/*.test.mjs",
+    "e2e:computer": "node scripts/e2e-computer.mjs",
+    "trace:computer": "node scripts/computer-trace.mjs",
     "e2e:acp": "node scripts/e2e-fake.mjs",
     "e2e:task": "node scripts/e2e-task.mjs",
     "e2e:workspace": "node scripts/e2e-workspace-preselect.mjs",

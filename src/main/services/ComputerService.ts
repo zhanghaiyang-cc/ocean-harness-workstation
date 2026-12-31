@@ -269,6 +269,8 @@ export interface AppRecord {
 /** Cache one task accumulates while its model drives the desktop. */
 export class TaskObservation {
   snapshots: SnapshotRecord[] = []
+  readonly previews = new Map<string, Buffer>()
+  readonly inputWindows = new Map<string, number>()
   readonly frames = new Map<number, WindowFrame>()
   readonly apps = new Map<string, AppRecord>()
 
@@ -297,7 +299,10 @@ export class TaskObservation {
       const bounds = row.bounds as ScreenBounds | undefined
       if (!bounds || typeof bounds.width !== 'number' || typeof bounds.height !== 'number') continue
       const previous = this.frames.get(row.windowId)
-      if (previous && previous.bounds.width === bounds.width && previous.bounds.height === bounds.height) continue
+      if (previous && previous.bounds.width === bounds.width && previous.bounds.height === bounds.height) {
+        previous.bounds = { ...bounds }
+        continue
+      }
       // Geometry changed: the previous screenshot mapping no longer applies.
       this.frames.set(row.windowId, { bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } })
     }
@@ -370,6 +375,10 @@ export class ComputerService {
       this.observations.set(taskId, obs)
     }
     return obs
+  }
+
+  isCurrent(taskId: string, observation: TaskObservation): boolean {
+    return this.observations.get(taskId) === observation
   }
 
   /** Issue one helper operation for a task. Timeouts stay under the 60s MCP ceiling. */

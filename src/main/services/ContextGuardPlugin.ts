@@ -148,7 +148,47 @@ export function apply(ctx, config) {
     } catch { /* breakdown is best effort */ }
   }
 
-  ctx.on('agent/pre-step', async ({ agent }, next) => {
+  // Track image provenance before pi-ai serializes tool images as user blocks.
+  // Never write an image/offload event: changing the limit must be reversible.
+  const routing = new Map()
+  const relay = process.env.OH_CU_RELAY
+  if (relay) {
+    const shots = new Set(['screenshot', 'open_app', 'click', 'drag', 'scroll', 'type_text', 'press_key', 'paste_text', 'click_and_type']
+      .map(name => 'mcp__computer__' + name))
+    ctx.on('llm/stream', (request, next) => {
+      const route = routing.get(request.sessionId)
+      if (route && !request.purpose) {
+        route.mask = ''
+        try {
+          const calls = new Map()
+          let mask = ''
+          for (const message of request.messages) {
+            for (const block of message.content) {
+              if (message.role === 'assistant' && block.type === 'tool-call') calls.set(block.id, block.name)
+              if (block.type !== 'image' || block.offloaded) continue
+              const tool = message.role === 'tool' && calls.get(message.toolCallId)
+              mask += shots.has(tool) ? 'c' : tool ? 't' : 'u'
+            }
+          }
+          if (mask.length <= 512) route.mask = mask
+        } catch { /* unknown layouts pass through intact */ }
+      }
+      return next()
+    }, { global: true })
+    ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
+      const out = next()
+      try {
+        const route = routing.get(request.sessionId)
+        if (route && !request.purpose && request.baseURL === relay && relay.startsWith('http://127.0.0.1:')) {
+          out.set('x-oh-cu-step', [request.sessionId, route.turn, route.step, route.mask].join(':'))
+        }
+      } catch { /* never interrupt inference for telemetry */ }
+      return out
+    }, { global: true })
+  }
+
+  ctx.on('agent/pre-step', async ({ agent, turn, step }, next) => {
+    if (relay && agent?.session?.id) routing.set(agent.session.id, { turn, step, mask: '' })
     try {
       remember(agent)
       const size = windowOf(agent)

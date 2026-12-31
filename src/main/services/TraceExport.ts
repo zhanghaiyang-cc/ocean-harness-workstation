@@ -13,6 +13,7 @@
  * are left untouched. A live session log may end in a torn line; the tail is
  * dropped here (DSH repairs it itself on the next resume).
  */
+import { stepTimings, TIMINGS_FILE } from './ComputerPerformance.ts'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -113,6 +114,11 @@ export function exportTaskTrace(input: TraceExportInput): TraceExportResult {
     rewriteDeep(row, (value) => rewriteDshMedia(value, input.attachmentRoot, copyLocal)),
   ) as Record<string, unknown>[]
   if (dshExport.length > 0) emit('trace.jsonl', toJsonl(dshExport))
+
+  if (input.dshLogDir && dshRows.some(row => row.type === 'step/start')) {
+    const timings = stepTimings(dshRows, readJsonl(join(input.dshLogDir, TIMINGS_FILE)))
+    if (timings.length) emit('performance.jsonl', toJsonl(timings))
+  }
 
   const timelineExport = input.timeline.map((row) =>
     rewriteDeep(row, (value) => rewriteTimelineMedia(value, copyLocal, writeResource)),

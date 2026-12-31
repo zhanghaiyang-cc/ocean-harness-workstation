@@ -207,6 +207,7 @@ export function apply(ctx, config) {
     state.warnedSteps = 0
     state.warnedAt = 0
     state.loop = null
+    state.stalledScroll = null
     state.hardWarned = false
     state.wrapupUsed = 0
   }
@@ -332,7 +333,12 @@ export function apply(ctx, config) {
         reminders.push('【预算提醒】本轮已运行 ' + minutes.toFixed(1) + ' 分钟（上限 '
           + cfg.maxMinutes + '）。请尽快收尾。')
       }
-      if (state.loop && state.loop.count >= cfg.repeatWarn && state.loop.count < cfg.repeatBlock) {
+      if (state.stalledScroll && state.stalledScroll.count === 2 && !state.stalledScroll.warned) {
+        state.stalledScroll.warned = true
+        reminders.push('同一区域连续两次同方向滚动未见变化，请停止滚动，根据现有界面回答或检查目标窗口。')
+      }
+      if (state.loop && state.loop.count >= cfg.repeatWarn && state.loop.count < cfg.repeatBlock && !state.loop.notified) {
+        state.loop.notified = true
         reminders.push('【循环提醒】工具 ' + state.loop.name + ' 在近期调用中已重复 '
           + state.loop.count + ' 次且参数相同。请检查上一次的结果，换一种方法或直接给出结论，不要重复同一调用。')
       }
@@ -353,6 +359,10 @@ export function apply(ctx, config) {
     try {
       if (!exec || typeof exec.name !== 'string') return next()
       const state = states.get(exec.agent)
+      if (state?.stalledScroll?.count >= 2 && exec.name === 'mcp__computer__scroll'
+          && state.stalledScroll.key === scrollKey(exec.arguments)) {
+        return { kind: 'deny', reason: '此区域滚动没有变化。请检查窗口或根据现有界面回答。' }
+      }
       if (!state || !state.wrapup) return next()
       const allowed = ['present', 'write', 'edit', 'write_file', 'edit_file']
       if (allowed.indexOf(exec.name) >= 0) return next()
@@ -362,11 +372,36 @@ export function apply(ctx, config) {
     }
   })
 
-  ctx.on('tools/post-execute', async (exec, _result, next) => {
+  function scrollKey(args) {
+    return JSON.stringify([args.appHandle, args.windowId, Math.sign(args.deltaLinesX), Math.sign(args.deltaLinesY),
+      Math.floor(args.x / 100), Math.floor(args.y / 100), !!args.relative])
+  }
+
+  const progress = process.env.OH_CU_FAST !== '0' && process.env.OH_CU_PROGRESS !== '0'
+  ctx.on('tools/post-execute', async (exec, result, next) => {
     const downstream = await next()
     try {
       if (!exec || !exec.agent || typeof exec.name !== 'string') return downstream
       const state = stateOf(exec.agent)
+      if (progress && exec.name.startsWith('mcp__computer__')) {
+        const scroll = exec.name === 'mcp__computer__scroll'
+        const screenshot = exec.name === 'mcp__computer__screenshot'
+        let meta
+        try { meta = JSON.parse(result.content[0].text) } catch { /* other tools or errors */ }
+        if (!result.isError && meta?.screenChanged === true) {
+          // Keep non-desktop loop history intact. A changed observation ends a stale screenshot streak.
+          state.window = state.window.filter(k => !k.startsWith('mcp__computer__'))
+          if (state.loop?.name.startsWith('mcp__computer__')) state.loop = null
+          state.stalledScroll = null
+          return downstream
+        }
+        if (scroll && meta?.dispatched && meta.screenChanged === false) {
+          const key = scrollKey(exec.arguments)
+          const prev = state.stalledScroll
+          state.stalledScroll = { key, count: prev?.key === key ? prev.count + 1 : 1 }
+        } else if (!screenshot && !result.isError) state.stalledScroll = null
+        if (!screenshot && meta?.dispatched && state.loop?.name === 'mcp__computer__screenshot') state.loop = null
+      }
       const key = signature(exec.name, exec.arguments)
       state.window.push(key)
       while (state.window.length > cfg.repeatWindow) state.window.shift()

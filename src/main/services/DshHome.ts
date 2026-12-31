@@ -5,6 +5,7 @@
  * `apiKeyEnv` references; real values are injected into the child process env by
  * DshLauncher. This keeps the on-disk config safe to inspect and share.
  */
+import { computerOptions } from './ComputerPerformance.ts'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppSettings, McpServerConfig, ModelRef, PermissionMode, ProviderSetting } from '../../shared/types.ts'
@@ -62,14 +63,17 @@ const BROWSER_DISCIPLINE = `你可以操作右侧面板的浏览器（工具名�
  * user turned on「启用电脑控制」— phrased against the tool names under
  * `mcp__computer__*`, so a task without that MCP server never matches.
  */
-const COMPUTER_DISCIPLINE = `你可以用电脑控制工具（工具名以 mcp__computer__ 开头）直接操控这台 Mac：读应用窗口的无障碍树、截图、模拟鼠标点击/拖拽/滚动与键盘输入。操作时用户屏幕上会实时显示一个深蓝偏灰的光标与拖拽轨迹，所以动作要稳、可理解，不要连点乱点。
+const computerDiscipline = () => `你可以用电脑控制工具（工具名以 mcp__computer__ 开头）直接操控这台 Mac：读应用窗口的无障碍树、截图、模拟鼠标点击/拖拽/滚动与键盘输入。操作时用户屏幕上会实时显示一个深蓝偏灰的光标与拖拽轨迹，所以动作要稳、可理解，不要连点乱点。
 
 标准流程：
-1. 先调用 capabilities 查看辅助功能 / 屏幕录制权限与锁屏状态；权限不足时告诉用户去「设置 → 通用 → 电脑控制」点击「去授权」，为 DSH Computer Use 开启权限后重试，不要反复重试到超时。
+${computerOptions().combine ? '已知应用时首选 open_app 一步检查权限、打开、激活并观察。成功后直接使用返回结果，跳过下面的准备步骤。清楚可见的普通单行输入框可用 click_and_type，若 typed=false，先核对焦点，不要再次点击。' : ''}
+1. 手动准备时先调用 capabilities 查看辅助功能 / 屏幕录制权限与锁屏状态；权限不足时告诉用户去「设置 → 通用 → 电脑控制」点击「去授权」，为 DSH Computer Use 开启权限后重试，不要反复重试到超时。
 2. list_apps 或 find_apps 找到目标应用，get_app 拿到 appHandle（未运行会后台拉起）。
 3. list_windows 看窗口；先 get_state（拿到 tree 文本、元素编号与 snapshotId）和/或 screenshot（拿到图像与像素坐标）。
 4. 用 elementId（配合 snapshotId）或截图像素坐标操作：click / drag / scroll / invoke / set_value / perform_action / type_text / press_key / paste_text。
-5. 每次操作后重新 get_state 或 screenshot 验证结果，不要凭记忆连点。
+5. 优先检查动作返回的最新图像，已有结果时不要再单独截图。动作未返回图像时再用 get_state 或 screenshot。动作已派发但观察失败时仅观察，禁止重复执行。
+6. 浮窗和搜索结果可能是独立窗口，按 panel.windowId 及对应图片内坐标操作。没有看到下拉层时先核实窗口变化，不要盲按回车或断言查无结果。
+7. 读屏任务只从目标应用界面获取信息，不自行查找数据库。目标内容已确认就结束。连续两次同方向滚动画面无变化时停止滚动。screenChanged 只提示画面变化，不能代替核对实际结果。
 
 坐标与规则：
 - 绝对像素坐标必须基于最近一次 screenshot 回传的像素尺寸（pixelWidth × pixelHeight）；也可以传 relative:true 用 0–999 千分比；元素用 get_state 树行首的 [n] 编号作 elementId。
@@ -233,7 +237,7 @@ export function renderPatch(settings: AppSettings, sessionsDir?: string, skills 
   lines.push('- id: system-prompt')
   lines.push('  config:')
   lines.push('    personaSuffix: |-')
-  const computer = settings.general?.computerControl === true ? `\n\n${COMPUTER_DISCIPLINE}` : ''
+  const computer = settings.general?.computerControl === true ? `\n\n${computerDiscipline()}` : ''
   const persona = `${BROWSER_DISCIPLINE}${computer}\n\n${SOURCING_DISCIPLINE}\n\n${workspaceDisciplineText(
     resolveDefaultWorkspaceRoot(settings.general?.workspaceRoot),
   )}`
